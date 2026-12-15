@@ -1,0 +1,202 @@
+import { assets, rules } from './config.js';
+
+const images = new Map();
+function bitmapFor(url) {
+  if (!url) return null;
+  if (!images.has(url)) {
+    const bitmap = new Image();
+    bitmap.src = url;
+    images.set(url, bitmap);
+  }
+  return images.get(url);
+}
+
+export function preloadArt(urls) {
+  for (const url of urls) bitmapFor(url);
+}
+
+export function image(ctx, url, x, y, w, h) {
+  const bitmap = bitmapFor(url);
+  if (!bitmap?.complete || !bitmap.naturalWidth) return false;
+  ctx.drawImage(bitmap, x, y, w, h);
+  return true;
+}
+export function rect(ctx, color, x, y, w, h) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w, h);
+}
+export function circle(ctx, color, x, y, r) {
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = color; ctx.fill();
+}
+export function polygon(ctx, color, points) {
+  ctx.beginPath(); ctx.moveTo(...points[0]);
+  points.slice(1).forEach(point => ctx.lineTo(...point));
+  ctx.closePath(); ctx.fillStyle = color; ctx.fill();
+}
+export function tractor(ctx, id, x, y, size = 1, bonnet = 1) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(size, size);
+  const skin = assets.tractors[id - 1];
+  const body = [-126, -175, 252, 178.5];
+  if (bonnet >= 1 && image(ctx, skin.closed, ...body)) {
+    ctx.restore();
+    return;
+  }
+  if (image(ctx, skin.open, ...body)) {
+    if (bonnet > 0) {
+      ctx.globalAlpha *= bonnet;
+      image(ctx, skin.closed, ...body);
+    }
+    ctx.restore();
+    return;
+  }
+  const cab = [4, 6, 7].includes(id);
+  const paint = ['#ef702d', '#dd5d23', '#ff853d', '#f4732f', '#da5525', '#ed6835', '#f77d2f'][id - 1];
+  rect(ctx, '#323741', -104, -49, 207, 32);
+  rect(ctx, '#ac411b', -106, -59, 203, 22);
+  rect(ctx, '#273238', -104, -90, 95, 45);
+  for (let i = 0; i < 5; i++) rect(ctx, i % 2 ? '#626d70' : '#9da5a1', -96 + i * 16, -84, 11, 25);
+  rect(ctx, '#313a3d', -20, -112, 7, 54);
+  rect(ctx, '#252e34', 52, -89, 25, 24);
+  if (cab) polygon(ctx, '#83a5ad', [[6,-128],[87,-128],[92,-64],[-4,-64]]);
+  rect(ctx, '#29363b', 6, -136, 7, 71);
+  rect(ctx, '#29363b', 81, -136, 8, 75);
+  polygon(ctx, paint, [[0,-130],[6,-140],[90,-140],[101,-130]]);
+  rect(ctx, '#b13b26', 14, -35, 37, 9);
+  rect(ctx, '#db5d32', 18, -26, 29, 7);
+  ctx.save(); ctx.globalAlpha *= bonnet;
+  polygon(ctx, paint, [[-112,-83],[-99,-97],[-16,-97],[-3,-84],[-5,-54],[-112,-54]]);
+  rect(ctx, '#ffd6a7', -108, -82, 15, 9);
+  rect(ctx, '#9b351a', -108, -65, 95, 6);
+  ctx.restore();
+  for (const [wx, wy, r] of [[-77, -24, 26], [73, -36, 39]]) {
+    circle(ctx, '#171e23', wx, wy, r);
+    for (let i = 0; i < 12; i++) {
+      ctx.save(); ctx.translate(wx, wy); ctx.rotate(i * Math.PI / 6);
+      rect(ctx, '#41494b', -4, -r + 2, 8, 5); ctx.restore();
+    }
+    circle(ctx, '#697471', wx, wy, r * .56);
+    circle(ctx, '#bbc0b1', wx, wy, r * .32);
+    circle(ctx, '#535d59', wx, wy, r * .12);
+  }
+  ctx.restore();
+}
+
+const uniforms = { player: '#899392', upstream: '#477875', downstream: '#607277',
+  rookie: '#ac7042', support: '#436c79', veteran: '#657768', mister: '#303e4e' };
+
+export function person(ctx, key, x, y, size = 1, pose = '') {
+  ctx.save(); ctx.translate(x, y); ctx.scale(size, size);
+  if (image(ctx, assets.poses[key]?.[pose], -43, -129, 86, 129)) {
+    ctx.restore();
+    return true;
+  }
+  if (pose === 'sad') ctx.rotate(.18);
+  if (pose === 'angry') ctx.rotate(-.13);
+  if (pose === 'surprised') ctx.rotate(.12);
+  if (pose !== 'surprised' && key === 'upstream') ctx.scale(1, .72);
+  if (image(ctx, assets.people[key], -30, -90, 60, 90)) { ctx.restore(); return; }
+  const arm = ['angry', 'surprised'].includes(pose) ? -63 : -35;
+  polygon(ctx, '#313b40', [[-14,-31],[13,-31],[15,-1],[5,0],[0,-23],[-5,0],[-15,0]]);
+  polygon(ctx, uniforms[key], [[-13,-58],[10,-58],[19,-31],[-16,-30]]);
+  polygon(ctx, uniforms[key], [[6,-56],[15,-55],[27,arm],[20,arm+6],[10,-43]]);
+  circle(ctx, '#d7a780', 25, arm + 2, 4);
+  circle(ctx, '#dfb08b', 0, -67, 11);
+  circle(ctx, '#edf1ea', -1, -75, 13);
+  rect(ctx, '#fffdf3', -16, -74, 31, 5);
+  rect(ctx, '#303b40', 3, -67, key === 'support' ? 9 : 3, 2);
+  ctx.restore();
+}
+
+export function toolArt(canvas, id) {
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (image(ctx, assets.tools[id], 0, 0, canvas.width, canvas.height)) return;
+  ctx.save(); ctx.scale(canvas.width / 48, canvas.height / 48);
+  ctx.translate(24, 24); ctx.rotate(-.55);
+  const steel = '#cad6d3', teal = '#48b9ac';
+  if (id === 0) {
+    rect(ctx, '#dbab64', -3, -9, 6, 28);
+    rect(ctx, steel, -14, -16, 28, 10);
+  } else if (id === 1) {
+    polygon(ctx, steel, [[-7,-18],[-2,-7],[2,-7],[7,-18],[8,-5],[0,4],[-8,-5]]);
+    polygon(ctx, '#de7950', [[0,-2],[4,0],[10,16],[5,18],[0,5],[-5,18],[-10,16],[-4,0]]);
+  } else if (id === 2) {
+    circle(ctx, steel, 0, -12, 7); circle(ctx, '#324a52', 0, -12, 3);
+    rect(ctx, steel, -2, -7, 4, 22);
+    rect(ctx, '#d6a864', -4, 7, 8, 12);
+  } else {
+    rect(ctx, teal, -13, -10, 22, 11);
+    rect(ctx, '#202e34', -9, 0, 10, 16);
+    rect(ctx, teal, -13, 13, 18, 5);
+    rect(ctx, steel, 9, -8, id === 3 ? 9 : 13, id === 3 ? 7 : 3);
+  }
+  ctx.restore();
+}
+
+export function render(canvas, game, settings) {
+  const ctx = canvas.getContext('2d');
+  const { width, height } = canvas;
+  const sx = width / 1000, sy = height / 400;
+  ctx.setTransform(sx, 0, 0, sy, 0, 0);
+  const bonus = game?.bonus;
+  const time = game?.clock ?? 0;
+  const p = game?.position ?? .38;
+  const x = bonus
+    ? bonus.car.done ? 500 + (1 - bonus.switchIn / rules.turn) * 550
+      : 500 - 550 * Math.max(0, 1 - (time - bonus.arrivedAt) / (rules.turn / 2))
+    : 735 - p * 470;
+  ctx.save();
+  if (bonus) ctx.filter = 'grayscale(1)';
+  if (!image(ctx, assets.background, 0, 0, 1000, 400)) {
+    rect(ctx, '#d5ded9', 0, 0, 1000, 188);
+    rect(ctx, '#283c43', 0, 0, 1000, 22);
+    rect(ctx, '#bdcac4', 0, 24, 1000, 19);
+    for (let i = 0; i < 5; i++) {
+      rect(ctx, '#f7fff1', i * 208 + 20, 31, 125, 5);
+      rect(ctx, '#b0bfba', i * 208 + 30, 75, 103, 61);
+      rect(ctx, '#9baaab', i * 208 + 40, 85, 83, 40);
+    }
+    const floor = ctx.createLinearGradient(0, 162, 0, 400);
+    floor.addColorStop(0, '#d4d0bb'); floor.addColorStop(1, '#fff3d6');
+    rect(ctx, floor, 0, 161, 1000, 239);
+  }
+  if (!image(ctx, assets.belt, 0, 254, 1000, 56)) {
+    rect(ctx, '#3a4749', 0, 254, 1000, 56);
+    const offset = (time / (bonus ? 4 : -19)) % 37;
+    for (let i = -2; i < 30; i++) {
+      polygon(ctx, '#616e6e', [[i*37+offset,255],[i*37+offset+15,255],
+        [i*37+offset+37,302],[i*37+offset+22,302]]);
+    }
+    rect(ctx, '#243236', 0, 302, 1000, 9);
+  }
+  rect(ctx, '#ae5143', 258, 322, 7, 78);
+  rect(ctx, '#49788e', 736, 322, 7, 78);
+  rect(ctx, '#d455472a', 265, 312, 94, 88);
+  if (game?.warning && (!settings.flash || Math.floor(time / 170) % 2 === 0)) {
+    if (!image(ctx, assets.warning, 265, 309, 94, 91)) rect(ctx, '#e6374275', 265, 309, 94, 91);
+  }
+  if (bonus && !image(ctx, assets.speed, 0, 0, 1000, 400)) {
+    for (let i = 0; i < 16; i++) {
+      const lineX = (time * (.4 + i % 3 * .4) + i * 137) % 1130 - 130;
+      rect(ctx, '#ffffff57', lineX, 123 + i * 15, 80 + 10 * (i % 5), 2);
+    }
+  }
+  tractor(ctx, 3, 110, 276, .70, 1);
+  tractor(ctx, 2, 903, 276, .74, 0);
+  person(ctx, 'downstream', 126, 258, .9, game?.over ? 'angry' : '');
+  const normalOccupied = game?.car.delayed && p < rules.delayEnd;
+  person(ctx, 'upstream', normalOccupied ? 739 - p * 470 + 26 : 922, 248, .96,
+    game && time < game.reactionUntil ? 'surprised' : 'crouch');
+  ctx.restore();
+
+  const car = game?.activeCar;
+  const model = car?.model.id ?? 4;
+  const closed = car?.done ? Math.min(1, (time - car.closedAt) / rules.bonnet) : 0;
+  if (bonus && car.done) {
+    ctx.save(); ctx.globalAlpha = .23; tractor(ctx, model, x - 55, 280, 1.05, 1); ctx.restore();
+  }
+  tractor(ctx, model, x, 280, 1.05, car ? closed : 1);
+  person(ctx, 'player', (bonus ? 500 : x) - 19, 296, 1, game?.over ? 'sad' : '');
+  if (game?.healedAt !== undefined && time - game.healedAt < 600) image(ctx, assets.recovery, 390, 135, 220, 155);
+}
