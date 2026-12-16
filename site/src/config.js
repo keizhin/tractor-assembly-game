@@ -1,4 +1,4 @@
-import vehicles from './vehicles-data.js';
+import vehicles from './vehicles-data.js?v=93264e29dfb1';
 
 export const { tools, tractors, normalWeights, bonusWeights } = vehicles;
 export const rules = {
@@ -35,8 +35,8 @@ export const dialogue = {
   ending: 'おい！ ライフを全部使い切っただろ！ 今日はここまでだ！'
 };
 
-const art = name => './src/assets/art/' + name + '.png';
-const audio = name => './src/assets/audio/' + name + '.wav';
+const art = name => './src/assets/art/' + name + '.png?v=93264e29dfb1';
+const audio = name => './src/assets/audio/' + name + '.wav?v=93264e29dfb1';
 const people = ['player', 'upstream', 'downstream'];
 const tracks = ['home', 'play', 'bonus', 'results'];
 const cues = ['tool0', 'tool1', 'tool2', 'tool3', 'tool4', 'success', 'miss',

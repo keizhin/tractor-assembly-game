@@ -1,8 +1,8 @@
-import { tools, rules, defaults, minimumTaktOptions, normalizeMinimumTakt, relief, dialogue, assets } from './config.js';
-import { Game } from './game.js';
-import { toolArt, preloadArt } from './art.js';
-import { paintLine } from './line.js';
-import { Sound } from './audio.js';
+import { tools, rules, defaults, minimumTaktOptions, normalizeMinimumTakt, relief, dialogue, assets } from './config.js?v=93264e29dfb1';
+import { Game } from './game.js?v=93264e29dfb1';
+import { toolArt, preloadArt } from './art.js?v=93264e29dfb1';
+import { paintLine } from './line.js?v=93264e29dfb1';
+import { Sound } from './audio.js?v=93264e29dfb1';
 
 const previewLineAdjuster = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) &&
   new URLSearchParams(location.search).get('test-relief') === 'line-adjuster';

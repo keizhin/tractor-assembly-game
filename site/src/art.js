@@ -1,4 +1,4 @@
-import { assets, rules } from './config.js';
+import { assets, rules } from './config.js?v=93264e29dfb1';
 
 const images = new Map();
 function bitmapFor(url) {
