@@ -6,7 +6,7 @@ import { conveyor as line, bodyEdges } from './conveyor.js';
 const { width, height, left, right, beltY, spriteScale } = line;
 const walkingFrames = ['walk0','walkPassing0','walk1','walkPassing1'];
 const stride = 26;
-const toolPoses = ['hammer','pliers','torque','socket','phillips'];
+const playerToolPoses = ['rearHammer', 'rearPliers', 'rear1', 'rearSocket', 'rearPhillips'];
 const mix = (from, to, p) => from + (to - from) * p;
 const clamp = value => Math.max(0, Math.min(1, value));
 const smooth = value => { const t = clamp(value); return t * t * (3 - 2 * t); };
@@ -53,6 +53,13 @@ function backdrop(ctx) {
   if (!image(ctx, assets.lineBackground, 0, 0, width, height)) {
     image(ctx, assets.background, 0, 0, width, height);
   }
+  // Keep the existing floor from the bottom 30% of the background.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, width, height * .7);
+  ctx.clip();
+  image(ctx, assets.lineWalls, 0, 0, width, height);
+  ctx.restore();
   // Continue the sector lines on the floor in front of the conveyor only.
   for (const [x, outward] of [[left, -1], [right, 1]]) {
     for (const [offset, color] of [[0, '#cf4a38'], [8 * outward, '#2387bb']]) {
@@ -96,8 +103,37 @@ function lineCar(ctx, id, x, closed, ghost = false) {
   ctx.restore();
 }
 
-function worker(ctx, key, x, y, scale, pose, offsetY = 0) {
-  return person(ctx, key, x, y + offsetY, scale, pose);
+const workerGroundY = 345;
+const workerHeightCm = { player:170, upstream:165, downstream:180 };
+const playerScale = 1.50;
+
+function workerScale(key) {
+  return playerScale * workerHeightCm[key] / workerHeightCm.player;
+}
+
+function worker(ctx, key, x, pose) {
+  return person(ctx, key, x, workerGroundY, workerScale(key), pose, true);
+}
+
+export function playerAtWork(game, ownX) {
+  const offset = 30;
+  const readyX = right - offset;
+  if (game.bonus) return { x:485, pose:'' };
+  const finished = game.car.done ? game.car : game.previousCar;
+  if (finished?.closedDistance === undefined) return { x:ownX - offset, pose:'' };
+
+  const startX = finished.anchor - finished.closedDistance - offset;
+  const distance = Math.max(0, readyX - startX);
+  const age = game.clock - finished.closedAt;
+  const walked = Math.min(distance, age * rules.returnWalkSpeed);
+  if (walked < distance) {
+    const frame = Math.floor(walked * walkingFrames.length / stride) % walkingFrames.length;
+    return { x:startX + walked, pose:walkingFrames[frame] };
+  }
+  if (finished === game.car) return { x:readyX, pose:'' };
+
+  const joinAge = Math.min(game.elapsed, age - distance / rules.returnWalkSpeed);
+  return { x:mix(readyX, ownX - offset, smooth(joinAge / rules.returnJoin)), pose:'' };
 }
 
 export function paintLine(canvases, game, feedback) {
@@ -132,32 +168,35 @@ export function paintLine(canvases, game, feedback) {
   const reaction = sceneTime < game.reactionUntil;
   const down = stationWorker(entries, 'downstream');
   const up = upstreamWorker(entries, game);
-  const gait = pose => pose.startsWith('walkPassing') ? -1.1 : 0;
   const stance = (state, terminal) => {
     const pose = terminal ?? (reaction ? 'surprised' : state.pose);
     if (pose === 'ready') return '';
-    if (state.working && !reaction && !terminal && Math.floor(game.lineDistance / 9) % 2) return 'work';
+    if (state.working && !reaction && !terminal) return 'rear' + (Math.floor(game.lineDistance / 9) % 2);
     return pose;
   };
-  const downPose = stance(down, game.over ? 'angry' : undefined);
+  const downPose = stance(down, (game.over && !game.timeUp) || sceneTime < game.downstreamAngryUntil ? 'angry' : undefined);
   const upPose = stance(up);
-  worker(people, 'downstream', down.x, 337, 1.20, downPose, gait(downPose));
-  worker(people, 'upstream', up.x, 314, 1.34, upPose, gait(upPose));
+  worker(people, 'downstream', down.x, downPose);
+  worker(people, 'upstream', up.x, upPose);
   if (reaction) {
-    for (const [x,y] of [[down.x,226],[up.x,195]]) {
+    for (const [key, x] of [['downstream', down.x], ['upstream', up.x]]) {
+      const y = workerGroundY - 103 * workerScale(key);
       rect(effects,'#ffe27c',x-1,y,3,10);
       rect(effects,'#ffe27c',x-1,y+13,3,3);
     }
   }
   people.filter = 'none';
   const workAge = feedback?.car === game.activeCar ? time - feedback.startedAt : Infinity;
-  const activeWork = !game.over && workAge < rules.workPose;
-  const workX = (bonus ? 485 : ownX - 30) + (activeWork ? 5 : 0);
-  const workPose = game.over ? 'sad' : activeWork ? toolPoses[feedback.tool] : '';
-  const illustratedTool = worker(people, 'player', workX, 345, 1.50, workPose);
+  const player = playerAtWork(game, ownX);
+  const activeWork = !game.over && workAge < rules.workPose && (bonus || !game.car.done);
+  const workX = player.x + (activeWork ? 5 : 0);
+  const atVehicle = bonus ? !bonus.car.done : !game.car.done && !game.car.missed && !game.occupied;
+  const workPose = game.over && !game.timeUp ? 'sad' : player.pose || (atVehicle ? (activeWork ? playerToolPoses[feedback.tool] : 'rear0') : '');
+  const illustratedTool = worker(people, 'player', workX, workPose);
 
-  if (bonus && rules.bonusTime - bonus.left < rules.timeStopEffect) {
-    const phase = (rules.bonusTime - bonus.left) / rules.timeStopEffect;
+  const freezeAge = bonus ? rules.bonusTime - bonus.left - rules.clockStop : Infinity;
+  if (freezeAge >= 0 && freezeAge < rules.timeStopEffect) {
+    const phase = freezeAge / rules.timeStopEffect;
     effects.save();
     effects.globalAlpha = (1 - phase) * (game.settings.flash ? .77 : .39);
     effects.strokeStyle = '#dbd0ff';

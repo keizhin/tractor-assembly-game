@@ -85,8 +85,65 @@ export function tractor(ctx, id, x, y, size = 1, bonnet = 1) {
 const uniforms = { player: '#899392', upstream: '#477875', downstream: '#607277',
   rookie: '#ac7042', support: '#436c79', veteran: '#657768', mister: '#303e4e' };
 
-export function person(ctx, key, x, y, size = 1, pose = '') {
+// Transparent pixels below the soles, visible sprite height, and display height
+// in units of the 768px player work frame. Display heights account for posture.
+const workerFrames = {
+  'player': [2, 258, 660],
+  'upstream': [2, 266, 660],
+  'downstream': [2, 266, 660],
+  'downstream-angry': [0, 560, 660],
+  'downstream-inspect': [0, 520, 565],
+  'downstream-rear0': [13, 529, 527],
+  'downstream-rear1': [13, 525, 527],
+  'downstream-surprised': [0, 500, 625],
+  'downstream-walk0': [0, 517, 635],
+  'downstream-walk1': [0, 514, 635],
+  'downstream-walkPassing0': [0, 517, 650],
+  'downstream-walkPassing1': [0, 508, 650],
+  'downstream-work': [0, 530, 565],
+  'player-hammer': [0, 495, 560],
+  'player-phillips': [0, 525, 560],
+  'player-pliers': [0, 517, 560],
+  'player-rear0': [13, 660, 660],
+  'player-rear1': [13, 660, 660],
+  'player-rearHammer': [13, 660, 660],
+  'player-rearPliers': [13, 660, 660],
+  'player-rearSocket': [13, 660, 660],
+  'player-rearPhillips': [13, 660, 660],
+  'player-sad': [0, 498, 585],
+  'player-socket': [0, 536, 635],
+  'player-torque': [0, 537, 560],
+  'player-walk0': [0, 527, 635],
+  'player-walk1': [0, 528, 635],
+  'player-walkPassing0': [0, 504, 650],
+  'player-walkPassing1': [0, 518, 650],
+  'upstream-crouch': [0, 430, 450],
+  'upstream-rear0': [13, 565, 565],
+  'upstream-rear1': [13, 565, 565],
+  'upstream-retreat': [0, 516, 605],
+  'upstream-surprised': [0, 520, 625],
+  'upstream-walk0': [0, 484, 635],
+  'upstream-walk1': [0, 474, 635],
+  'upstream-walkPassing0': [0, 530, 650],
+  'upstream-walkPassing1': [0, 530, 650],
+  'upstream-work': [0, 430, 450],
+};
+
+function alignedWorker(ctx, key, pose) {
+  const posePath = assets.poses[key]?.[pose];
+  const path = posePath ?? assets.people[key];
+  const frame = workerFrames[posePath ? key + '-' + pose : key];
+  if (!frame) return false;
+  const [padding, visibleHeight, displayHeight] = frame;
+  const sourceHeight = posePath ? 768 : 270;
+  const scale = (129 / 768) * displayHeight / visibleHeight;
+  const width = sourceHeight * (2 / 3) * scale;
+  return image(ctx, path, -width / 2, -(sourceHeight - padding) * scale, width, sourceHeight * scale);
+}
+
+export function person(ctx, key, x, y, size = 1, pose = '', alignFeet = false) {
   ctx.save(); ctx.translate(x, y); ctx.scale(size, size);
+  if (alignFeet && alignedWorker(ctx, key, pose)) { ctx.restore(); return true; }
   if (image(ctx, assets.poses[key]?.[pose], -43, -129, 86, 129)) {
     ctx.restore();
     return true;
@@ -94,7 +151,7 @@ export function person(ctx, key, x, y, size = 1, pose = '') {
   if (pose === 'sad') ctx.rotate(.18);
   if (pose === 'angry') ctx.rotate(-.13);
   if (pose === 'surprised') ctx.rotate(.12);
-  if (pose !== 'surprised' && key === 'upstream') ctx.scale(1, .72);
+  if (!alignFeet && pose !== 'surprised' && key === 'upstream') ctx.scale(1, .72);
   if (image(ctx, assets.people[key], -30, -90, 60, 90)) { ctx.restore(); return; }
   const arm = ['angry', 'surprised'].includes(pose) ? -63 : -35;
   polygon(ctx, '#313b40', [[-14,-31],[13,-31],[15,-1],[5,0],[0,-23],[-5,0],[-15,0]]);

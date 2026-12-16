@@ -12,26 +12,27 @@
 <body>
 <main id="app">
   <section id="home" class="screen home">
-    <canvas id="hero" width="1000" height="400" aria-hidden="true"></canvas>
-    <div class="home-copy">
-      <div class="version">VER. 0.1</div>
-      <h1>今日も<br>トラクター組立</h1>
-      <div class="menu">
-        <button class="primary" data-action="start">スタート <span>▶</span></button>
-        <button data-action="guide">遊び方</button>
-        <button data-action="scores">ハイスコア</button>
-        <button data-action="settings">設定</button>
-      </div>
-    </div>
+    <img id="hero" class="home-art" alt="" fetchpriority="high">
+    <h1 class="home-title"><span>今日も</span><strong>トラクター組立</strong></h1>
+    <nav class="menu" aria-label="ゲームメニュー">
+      <button class="primary" data-action="start"><span class="menu-icon" aria-hidden="true">▶</span>ゲームスタート<span class="menu-chevron" aria-hidden="true">»</span></button>
+      <button data-action="guide"><span class="menu-icon" aria-hidden="true">▤</span>遊び方<span class="menu-chevron" aria-hidden="true">»</span></button>
+      <button data-action="scores"><span class="menu-icon" aria-hidden="true">🏆︎</span>ハイスコア<span class="menu-chevron" aria-hidden="true">»</span></button>
+      <button data-action="characters"><span class="menu-icon" aria-hidden="true">👤︎</span>キャラクター紹介<span class="menu-chevron" aria-hidden="true">»</span></button>
+      <button data-action="settings"><span class="menu-icon" aria-hidden="true">⚙</span>設定<span class="menu-chevron" aria-hidden="true">»</span></button>
+    </nav>
   </section>
 
   <section id="play" class="screen" hidden>
     <header class="hud" aria-label="作業状況">
       <button class="hud-icon" data-action="pause" aria-label="一時停止" title="一時停止 (Esc)">Ⅱ</button>
       <div class="hud-cell">スコア<strong id="score"></strong></div>
-      <div class="hud-cell">製造台数<strong id="count"></strong></div>
+      <div class="hud-cell production-counts">
+        <div><span>計画台数</span><strong><span id="planned-count"></span><small>台</small></strong></div>
+        <div><span>生産台数</span><strong><span id="count"></span><small>台</small></strong></div>
+      </div>
+      <div class="hud-cell shift-clock">残り時間<strong id="shift-clock"></strong></div>
       <div class="hud-cell">ライフ<strong id="life"></strong></div>
-      <div class="hud-cell"><span class="miss-icon" aria-hidden="true">⊘</span> ミス<strong id="miss"></strong></div>
       <div class="hud-cell"><span class="heal-icon" aria-hidden="true">✚</span> 回復<strong id="recovery"></strong></div>
       <button class="hud-icon" data-action="playSettings" aria-label="設定" title="設定">⚙</button>
     </header>
@@ -52,15 +53,21 @@
       <canvas class="line-layer" id="line-vehicles" aria-hidden="true"></canvas>
       <canvas class="line-layer" id="line-people" aria-hidden="true"></canvas>
       <canvas class="line-layer" id="line-effects" aria-hidden="true"></canvas>
-      <div class="stations"><span>後工程</span><span>作業区画</span><span>前工程</span></div>
+      <div class="stations"><span>後工程</span><span id="work-zone-status" role="status">受付中</span><span>前工程</span></div>
       <div class="sequence" id="sequence" aria-label="必要工具"></div>
       <div id="notice" class="notice" role="status"></div>
       <aside class="cutin" id="cutin" aria-label="リリーフ登場" hidden>
         <img id="portrait" width="836" height="470" alt="">
         <div class="cutin-caption" role="status"><strong id="speaker"></strong><div id="quote"></div></div>
       </aside>
+      <div id="stop-clock" class="stop-clock" aria-hidden="true" hidden>
+        <i class="clock-hand clock-short"></i><i class="clock-hand clock-long"></i>
+      </div>
       <div class="time-stop" id="time-stop" aria-hidden="true" hidden>時　間　停　止</div>
-      <div class="game-over" id="game-over" hidden><strong>GAME OVER</strong><span id="over-line"></span></div>
+      <div class="game-over" id="game-over" hidden><strong>GAME OVER</strong><img id="over-portrait" alt="怒った後工程の作業者がプレイヤーを背後から抱え止める"><span id="over-line"></span></div>
+      <div class="shift-ending" id="shift-ending" role="status" hidden>
+        <strong id="shift-title"></strong><span id="shift-message"></span><span id="shift-counts"></span>
+      </div>
       <div class="progress" id="progress" role="progressbar" aria-label="搬送位置"><i id="progress-fill"></i></div>
     </div>
     <footer class="controls"><div id="toolbox" class="toolbox"></div><button id="relief" data-action="relief">リリーフ <kbd>R</kbd></button></footer>
@@ -68,7 +75,7 @@
 
   <section id="panel" class="screen panel" hidden>
     <div class="sheet">
-      <h2 id="panel-title"></h2>
+      <h2 id="panel-title" tabindex="-1"></h2>
       <div id="panel-content"></div>
       <div class="panel-actions" id="panel-actions"></div>
     </div>
