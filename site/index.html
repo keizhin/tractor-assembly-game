@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#162629">
 <title>今日もトラクター組立</title>
-<link rel="stylesheet" href="./src/style.css?v=93264e29dfb1">
-<link rel="stylesheet" href="./src/line.css?v=93264e29dfb1">
-<script type="module" src="./src/main.js?v=93264e29dfb1"></script>
+<link rel="stylesheet" href="./src/style.css?v=75682b6b18eb">
+<link rel="stylesheet" href="./src/line.css?v=75682b6b18eb">
+<script type="module" src="./src/main.js?v=75682b6b18eb"></script>
 </head>
 <body>
 <main id="app">
@@ -34,13 +34,14 @@
       <div class="hud-cell shift-clock">残り時間<strong id="shift-clock"></strong></div>
       <div class="hud-cell">ライフ<strong id="life"></strong></div>
       <div class="hud-cell"><span class="heal-icon" aria-hidden="true">✚</span> 回復<strong id="recovery"></strong></div>
+      <div class="hud-cell shield-cell" id="shield-cell"><i aria-hidden="true"></i><span>バリア</span><strong id="shield-count">0</strong></div>
       <button class="hud-icon" data-action="playSettings" aria-label="設定" title="設定">⚙</button>
     </header>
     <div class="hud-secondary">
       <div class="readout"><span>タクトタイム</span><strong id="takt"></strong></div>
       <div class="readout speed"><span>速度レベル <strong id="speed-level"></strong></span><span id="next-takt"></span></div>
       <div class="readout multiplier"><span>現在のポイント倍率</span><strong id="factor"></strong></div>
-      <div class="readout early"><span>早期完了ボーナス</span><div id="position-bands" aria-label="完了位置別の倍率"></div></div>
+      <div class="readout upcoming"><span>次のトラクター</span><div id="next-sequence" aria-label="次の車両の工具順"></div></div>
     </div>
     <div class="stage" id="stage" role="region" aria-label="トラクターの組立ライン">
       <canvas class="line-layer" id="line-background" aria-hidden="true"></canvas>
@@ -55,8 +56,15 @@
       <canvas class="line-layer" id="line-effects" aria-hidden="true"></canvas>
       <div class="stations"><span>後工程</span><span id="work-zone-status" role="status">受付中</span><span>前工程</span></div>
       <div class="sequence" id="sequence" aria-label="必要工具"></div>
+      <div id="inspection-dialogue" class="inspection-dialogue" role="status" hidden></div>
       <div id="notice" class="notice" role="status"></div>
+      <div id="relief-impact" class="relief-impact" hidden>
+        <div class="impact-shapes" aria-hidden="true"><i></i><i></i><i></i></div>
+        <span id="relief-impact-label" role="status"></span>
+      </div>
+      <div class="adjustment-lamps" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
       <aside class="cutin" id="cutin" aria-label="リリーフ登場" hidden>
+        <span class="cutin-stars" id="cutin-stars" aria-hidden="true"></span>
         <img id="portrait" width="836" height="470" alt="">
         <div class="cutin-caption" role="status"><strong id="speaker"></strong><div id="quote"></div></div>
       </aside>
@@ -83,14 +91,14 @@
 </main>
 <p id="startup-error" hidden role="status"
   style="position:fixed;z-index:100;inset:auto 1rem 1rem;padding:1rem;background:#132e45;color:white;border:1px solid #a8ddf5;border-radius:.5rem">
-  ゲームを読み込めませんでした。<a id="startup-retry" href="./?v=93264e29dfb1" style="color:#a6eaff">最新版を読み直す</a>
+  ゲームを読み込めませんでした。<a id="startup-retry" href="./?v=75682b6b18eb" style="color:#a6eaff">最新版を読み直す</a>
 </p>
 <script>
   setTimeout(function () {
     var tools = document.getElementById('toolbox');
     var styles = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
     if (tools && tools.children.length && styles.every(function (link) { return !!link.sheet; })) return;
-    document.getElementById('startup-retry').href = './?v=93264e29dfb1&retry=' + Date.now();
+    document.getElementById('startup-retry').href = './?v=75682b6b18eb&retry=' + Date.now();
     document.getElementById('startup-error').hidden = false;
   }, 8000);
 </script>

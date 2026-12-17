@@ -1,4 +1,4 @@
-import { assets } from './config.js?v=93264e29dfb1';
+import { assets } from './config.js?v=75682b6b18eb';
 
 const tracks = {
   home: [55, 55, 82, 55, 65, 55, 98, 82],
@@ -11,7 +11,8 @@ const cues = {
   tool3: [115, 150, 190], tool4: [220, 290, 370], success: [523, 659, 784],
   miss: [147, 104], warning: [910, 755], heal: [392, 523, 659, 1047],
   relief: [220, 330, 440], stopTime: [175, 98, 42], resumeTime: [62, 124, 250],
-  over: [312, 250, 187, 110]
+  over: [312, 250, 187, 110], supportBlock: [392, 587], veteranComplete: [440, 660, 880],
+  shieldCharge: [523, 784, 1047], inspectorSlap: [205, 98], inspectorKiss: [698, 932, 1175]
 };
 export class Sound {
   constructor(settings) {
@@ -20,7 +21,14 @@ export class Sound {
     this.samples = new Map();
   }
   stopVoice() { window.speechSynthesis?.cancel(); }
+  silence(active) {
+    if (this.silent === active) return;
+    this.silent = active;
+    if (this.output) this.output.gain.value = active ? 0 : 1;
+    if (active) this.stopVoice();
+  }
   speak(line, rate = 1) {
+    if (this.silent) return;
     if (!this.settings.voice || !this.settings.se || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
     const voice = speechSynthesis.getVoices().find(candidate => candidate.localService && candidate.lang.startsWith('ja'));
     if (!voice) return;
@@ -35,7 +43,12 @@ export class Sound {
   unlock() {
     const Audio = window.AudioContext ?? window.webkitAudioContext;
     if (!Audio) return;
-    this.ctx ??= new Audio();
+    if (!this.ctx) {
+      this.ctx = new Audio();
+      this.output = this.ctx.createGain();
+      this.output.gain.value = this.silent ? 0 : 1;
+      this.output.connect(this.ctx.destination);
+    }
     this.ctx.resume().catch(() => {});
     window.speechSynthesis?.getVoices();
     for (const url of Object.values(assets.sounds)) if (url) this.sample(url);
@@ -51,7 +64,7 @@ export class Sound {
     }
     return this.samples.get(url);
   }
-  tone(hz, time, length, volume, type, output = this.ctx.destination) {
+  tone(hz, time, length, volume, type, output = this.output) {
     if (!hz || !volume) return;
     const osc = this.ctx.createOscillator(), env = this.ctx.createGain();
     osc.type = type; osc.frequency.value = hz;
@@ -60,18 +73,21 @@ export class Sound {
     osc.connect(env).connect(output); osc.start(time); osc.stop(time + length);
   }
   effect(key) {
-    if (!this.ctx || !this.settings.se) return;
+    if (!this.ctx || !this.settings.se || this.silent) return;
     const url = assets.sounds[key];
     if (url) {
       this.sample(url).then(buffer => {
-        if (!buffer || !this.settings.se) return;
+        if (!buffer || !this.settings.se || this.silent) return;
         const source = this.ctx.createBufferSource();
         const volume = this.ctx.createGain();
         volume.gain.value = this.settings.se / 100 * .60;
         source.buffer = buffer;
-        source.connect(volume).connect(this.ctx.destination);
+        source.connect(volume).connect(this.output);
         source.start();
       });
+    } else if (key === 'inspectorSlap') {
+      const now = this.ctx.currentTime;
+      cues[key].forEach((hz, i) => this.tone(hz, now + i * .012, .065, this.settings.se * .0019, 'square'));
     } else cues[key]?.forEach((hz, i) => {
       this.tone(hz, this.ctx.currentTime + i * .055, .11, this.settings.se * .0013,
         key.startsWith('tool') ? 'square' : 'triangle');
@@ -89,7 +105,7 @@ export class Sound {
       this.bus?.disconnect();
       const bus = this.ctx.createGain();
       this.bus = bus;
-      bus.connect(this.ctx.destination);
+      bus.connect(this.output);
       this.beat = 0;
       this.at = this.ctx.currentTime;
       this.mode = mode;

@@ -1,5 +1,5 @@
-import { conveyor, crossing, bodyEdges, spacing } from './conveyor.js?v=93264e29dfb1';
-import { rules, minimumTaktOptions, normalizeMinimumTakt, tractors, tools, relief, normalWeights, bonusWeights } from './config.js?v=93264e29dfb1';
+import { conveyor, crossing, bodyEdges, spacing } from './conveyor.js?v=75682b6b18eb';
+import { rules, minimumTaktOptions, normalizeMinimumTakt, tractors, tools, relief, normalWeights, bonusWeights } from './config.js?v=75682b6b18eb';
 
 export function weighted(weights, random) {
   let pick = random() * weights.reduce((sum, weight) => sum + weight, 0);
@@ -32,9 +32,10 @@ export class Game {
     this.random = random;
     this.emit = emit;
     this.life = rules.lives;
+    this.shields = 0;
     this.misses = this.streak = this.normalCount = this.bonusCount = this.missedCars = 0;
     this.normalPoints = this.bonusPoints = this.calls = this.callStreak = 0;
-    this.support = this.veteran = this.clock = this.reactionUntil = this.downstreamAngryUntil = 0;
+    this.support = this.veteran = this.adjustedCars = this.clock = this.reactionUntil = this.downstreamAngryUntil = 0;
     this.reserved = [];
     this.lineDistance = 0;
     this.previousCar = { model:tractors[0], done:true, closedAt:-rules.bonnet };
@@ -54,12 +55,12 @@ export class Game {
   get occupied() { return !this.bonus && this.car.delayed && !this.car.missed && this.position < rules.delayEnd; }
   get warning() { return !this.bonus && this.position >= rules.warning && !this.car.done && !this.car.missed; }
   get conveyorSpeedFactor() {
-    return this.car.lineAdjusted && this.lineDistance < this.car.anchor - conveyor.left
+    return (this.adjustedCars > 1 || (this.adjustedCars === 1 && this.lineDistance < this.car.anchor - conveyor.left))
       ? rules.adjustmentSpeed : 1;
   }
   get canCall() {
     return !this.over && !this.paused && !this.bonus && !this.support && !this.veteran &&
-      !this.car.done && !this.car.missed && !this.car.lineAdjusted && this.life > 1 && this.callStreak < rules.maxCalls;
+      !this.car.done && !this.car.missed && !this.adjustedCars && this.life > 1 && this.callStreak < rules.maxCalls;
   }
 
   makeCar(weights, delayed = false, roll) {
@@ -91,12 +92,15 @@ export class Game {
     this.car = this.pending ?? reserved ?? this.makeCar(tier.weights);
     this.car.anchor ??= conveyor.right + this.lineDistance;
     this.pending = undefined;
+    if (this.adjustedCars) this.adjustedCars--;
     if (old) this.previousCar = old;
     else this.previousCar.anchor = this.car.anchor - spacing(this.previousCar.model.id, this.car.model.id);
     this.car.delayed = this.random() < rules.delayChance;
     if (this.veteran) {
       this.veteran--;
       this.advance(this.car.model.commands.length, true);
+      this.recover(true);
+      this.emit('veteranComplete');
     }
   }
 
@@ -134,10 +138,15 @@ export class Game {
         this.car.missed = true;
         this.missedCars++;
         this.streak = 0;
-        this.downstreamAngryUntil = this.clock + rules.downstreamAnger;
-        this.life--;
-        this.emit('incomplete');
-        if (this.life === 0) this.end('未完了の車両が後工程へ流れ、ライフがなくなりました');
+        if (this.shields > 0) {
+          this.shields--;
+          this.emit('shieldedExit');
+        } else {
+          this.downstreamAngryUntil = this.clock + rules.downstreamAnger;
+          this.life--;
+          this.emit('incomplete');
+          if (this.life === 0) this.end('未完了の車両が後工程へ流れ、ライフがなくなりました');
+        }
       }
       if (!this.over && (exited || this.entryDistance <= this.lineDistance)) {
         if (this.support) this.support--;
@@ -190,12 +199,15 @@ export class Game {
       this.advance(1);
       return;
     }
-    if (!this.bonus && this.support) return;
-    car.step = 0;
+    if (!this.bonus && this.support) {
+      this.emit('supportBlock');
+      return;
+    }
     if (car.rookieProtected) {
       this.emit('protectedMiss');
       return;
     }
+    car.step = 0;
     car.fault = true;
     this.emit('miss');
     if (this.bonus) this.bonus.streak = 0;
@@ -255,13 +267,21 @@ export class Game {
     if (kind === 0) {
       this.car.rookieProtected = true;
       this.advance(Math.ceil((this.car.model.commands.length - this.car.step) / 2), true);
+      this.emit('rookieAssist');
     }
     if (kind === 1) this.support = 3;
     if (kind === 2) {
       this.veteran = 1;
       this.advance(this.car.model.commands.length, true);
+      this.recover(true);
+      this.emit('veteranComplete');
     }
-    if (kind === 4) this.car.lineAdjusted = true;
+    if (kind === 4) this.adjustedCars = rules.adjustmentCars;
+    if (kind === 5) {
+      const previousShields = this.shields;
+      this.shields = Math.max(3, this.shields + 1);
+      this.emit('shieldCharge', this.shields - previousShields);
+    }
     if (kind === 3) {
       this.bonus = { left: rules.bonusTime, streak: 0, car: this.makeCar(bonusWeights), arrivedAt: this.clock };
       this.emit('stopTime');

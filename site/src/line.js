@@ -1,7 +1,7 @@
-import { assets, rules } from './config.js?v=93264e29dfb1';
-import { image, rect, circle, polygon, tractor, person } from './art.js?v=93264e29dfb1';
+import { assets, rules, inspectorScene } from './config.js?v=75682b6b18eb';
+import { image, rect, circle, polygon, tractor, person } from './art.js?v=75682b6b18eb';
 
-import { conveyor as line, bodyEdges } from './conveyor.js?v=93264e29dfb1';
+import { conveyor as line, bodyEdges } from './conveyor.js?v=75682b6b18eb';
 
 const { width, height, left, right, beltY, spriteScale } = line;
 const walkingFrames = ['walk0','walkPassing0','walk1','walkPassing1'];
@@ -104,7 +104,7 @@ function lineCar(ctx, id, x, closed, ghost = false) {
 }
 
 const workerGroundY = 345;
-const workerHeightCm = { player:170, upstream:165, downstream:180 };
+const workerHeightCm = { player:170, upstream:165, downstream:180, inspector:165 };
 const playerScale = 1.50;
 
 function workerScale(key) {
@@ -136,7 +136,57 @@ export function playerAtWork(game, ownX) {
   return { x:mix(readyX, ownX - offset, smooth(joinAge / rules.returnJoin)), pose:'' };
 }
 
-export function paintLine(canvases, game, feedback) {
+function inspectionActor(scene, normalX) {
+  const { age, downX } = scene;
+  const settledX = Math.max(100, downX);
+  const target = settledX - 53;
+  const leaving = age >= inspectorScene.retreat;
+  const approaching = age < inspectorScene.slap;
+  const walkAge = leaving ? age - inspectorScene.retreat : age;
+  const walkFraction = leaving ? clamp(walkAge / (inspectorScene.end - inspectorScene.retreat)) :
+    clamp(age / inspectorScene.slap);
+  const offscreen = -62;
+  const x = leaving ? mix(target, offscreen, walkFraction) : mix(offscreen, target, walkFraction);
+  const downAt = approaching ? mix(downX, settledX, smooth(walkFraction)) :
+    mix(settledX, normalX, smooth((age - inspectorScene.end + 230) / 230));
+  const pose = approaching || leaving ? 'walk' + Math.floor(walkAge / 132) % 2 :
+    scene.phase === 'dialogue' ? 'talk' : scene.phase;
+  return { x, downAt, pose, leaving };
+}
+
+function paintInspection(ctx, effects, actor, scene, flash) {
+  const frameSize = 129 * workerScale('inspector');
+  ctx.save();
+  ctx.translate(actor.x, workerGroundY);
+  if (actor.leaving) ctx.scale(-1,1);
+  image(ctx, assets.inspectorPoses[actor.pose], -frameSize / 2, -frameSize * (755 / 768), frameSize, frameSize);
+  ctx.restore();
+
+  const { age, phase } = scene;
+  if (phase === 'slap' && flash) {
+    const progress = (age - inspectorScene.slap) / (inspectorScene.dialogue - inspectorScene.slap);
+    const radius = 9 + progress * 10;
+    effects.save();
+    effects.globalAlpha = 1 - progress;
+    polygon(effects, '#ffe48b', Array.from({length:16}, (_,i) => {
+      const angle = i * Math.PI / 8;
+      const length = radius * (i % 2 ? .38 : 1);
+      return [actor.downAt - 7 + Math.cos(angle) * length, 201 + Math.sin(angle) * length];
+    }));
+    effects.restore();
+  }
+  if (phase === 'kiss') {
+    const progress = (age - inspectorScene.kiss) / (inspectorScene.retreat - inspectorScene.kiss);
+    effects.save();
+    effects.globalAlpha = 1 - progress * .75;
+    effects.font = 'bold 22px sans-serif';
+    effects.fillStyle = '#ff87bc';
+    effects.fillText('♥', actor.x + 20 + progress * 95, 205 - progress * 28);
+    effects.restore();
+  }
+}
+
+export function paintLine(canvases, game, feedback, inspection) {
   const bonus = game.bonus;
   const time = game.clock;
   const sceneTime = bonus ? time - (rules.bonusTime - bonus.left) : time;
@@ -171,12 +221,15 @@ export function paintLine(canvases, game, feedback) {
   const stance = (state, terminal) => {
     const pose = terminal ?? (reaction ? 'surprised' : state.pose);
     if (pose === 'ready') return '';
-    if (state.working && !reaction && !terminal) return 'rear' + (Math.floor(game.lineDistance / 9) % 2);
+    if (state.working && pose === 'crouch') return 'rear' + (Math.floor(game.lineDistance / 9) % 2);
     return pose;
   };
   const downPose = stance(down, (game.over && !game.timeUp) || sceneTime < game.downstreamAngryUntil ? 'angry' : undefined);
   const upPose = stance(up);
-  worker(people, 'downstream', down.x, downPose);
+  const sceneActor = inspection ? inspectionActor(inspection, down.x) : null;
+  worker(people, 'downstream', sceneActor?.downAt ?? down.x,
+    inspection && inspection.age >= inspectorScene.slap ? 'surprised' : downPose);
+  if (sceneActor) paintInspection(people, effects, sceneActor, inspection, game.settings.flash);
   worker(people, 'upstream', up.x, upPose);
   if (reaction) {
     for (const [key, x] of [['downstream', down.x], ['upstream', up.x]]) {

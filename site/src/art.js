@@ -1,4 +1,4 @@
-import { assets, rules } from './config.js?v=93264e29dfb1';
+import { assets, rules } from './config.js?v=75682b6b18eb';
 
 const images = new Map();
 function bitmapFor(url) {
@@ -92,24 +92,22 @@ const workerFrames = {
   'upstream': [2, 266, 660],
   'downstream': [2, 266, 660],
   'downstream-angry': [0, 560, 660],
-  'downstream-inspect': [0, 520, 565],
-  'downstream-rear0': [13, 529, 527],
-  'downstream-rear1': [13, 525, 527],
+  'downstream-inspect': [13, 660, 660],
   'downstream-surprised': [0, 500, 625],
   'downstream-walk0': [0, 517, 635],
-  'downstream-walk1': [0, 514, 635],
+  'downstream-walk1': [0, 360, 635],
   'downstream-walkPassing0': [0, 517, 650],
-  'downstream-walkPassing1': [0, 508, 650],
-  'downstream-work': [0, 530, 565],
+  'downstream-walkPassing1': [0, 354, 650],
+  'downstream-work': [0, 373, 565],
   'player-hammer': [0, 495, 560],
   'player-phillips': [0, 525, 560],
   'player-pliers': [0, 517, 560],
   'player-rear0': [13, 660, 660],
   'player-rear1': [13, 660, 660],
   'player-rearHammer': [13, 660, 660],
-  'player-rearPliers': [13, 660, 660],
+  'player-rearPliers': [13, 659, 660],
   'player-rearSocket': [13, 660, 660],
-  'player-rearPhillips': [13, 660, 660],
+  'player-rearPhillips': [14, 659, 660],
   'player-sad': [0, 498, 585],
   'player-socket': [0, 536, 635],
   'player-torque': [0, 537, 560],
@@ -120,7 +118,7 @@ const workerFrames = {
   'upstream-crouch': [0, 430, 450],
   'upstream-rear0': [13, 565, 565],
   'upstream-rear1': [13, 565, 565],
-  'upstream-retreat': [0, 516, 605],
+  'upstream-retreat': [0, 517, 605],
   'upstream-surprised': [0, 520, 625],
   'upstream-walk0': [0, 484, 635],
   'upstream-walk1': [0, 474, 635],
@@ -182,11 +180,16 @@ export function toolArt(canvas, id) {
     circle(ctx, steel, 0, -12, 7); circle(ctx, '#324a52', 0, -12, 3);
     rect(ctx, steel, -2, -7, 4, 22);
     rect(ctx, '#d6a864', -4, 7, 8, 12);
+  } else if (id === 4) {
+    rect(ctx, teal, -12, -7, 24, 8);
+    circle(ctx, '#202e34', -10, -3, 4);
+    polygon(ctx, '#202e34', [[-13,0],[-7,0],[-10,13],[-17,13]]);
+    rect(ctx, steel, 12, -4, 9, 3);
   } else {
     rect(ctx, teal, -13, -10, 22, 11);
     rect(ctx, '#202e34', -9, 0, 10, 16);
     rect(ctx, teal, -13, 13, 18, 5);
-    rect(ctx, steel, 9, -8, id === 3 ? 9 : 13, id === 3 ? 7 : 3);
+    rect(ctx, steel, 9, -8, 9, 7);
   }
   ctx.restore();
 }

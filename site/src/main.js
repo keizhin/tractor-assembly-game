@@ -1,12 +1,14 @@
-import { tools, rules, defaults, minimumTaktOptions, normalizeMinimumTakt, relief, dialogue, assets } from './config.js?v=93264e29dfb1';
-import { Game } from './game.js?v=93264e29dfb1';
-import { toolArt, preloadArt } from './art.js?v=93264e29dfb1';
-import { paintLine } from './line.js?v=93264e29dfb1';
-import { Sound } from './audio.js?v=93264e29dfb1';
+import { tools, rules, inspectorScene, defaults, minimumTaktOptions, normalizeMinimumTakt, relief, dialogue, assets } from './config.js?v=75682b6b18eb';
+import { Game } from './game.js?v=75682b6b18eb';
+import { toolArt, preloadArt } from './art.js?v=75682b6b18eb';
+import { paintLine, stationWorker } from './line.js?v=75682b6b18eb';
+import { Sound } from './audio.js?v=75682b6b18eb';
 
-const previewLineAdjuster = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) &&
-  new URLSearchParams(location.search).get('test-relief') === 'line-adjuster';
-const previewRelief = previewLineAdjuster ? relief.findIndex(person => person.art === 'line_adjuster') : undefined;
+const localPreview = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+  ? new URLSearchParams(location.search).get('test-relief')?.replaceAll('-', '_')
+  : undefined;
+const previewIndex = relief.findIndex(role => role.art === localPreview);
+const previewRelief = previewIndex < 0 ? undefined : previewIndex;
 
 const $ = id => document.getElementById(id);
 const read = (key, fallback) => {
@@ -24,16 +26,30 @@ if (savedSettings?.minimum !== undefined && savedSettings.minimum !== settings.m
 const sound = new Sound(settings);
 let game, panel, endedAt = null, previous, lastSequence, lastCutIn, feedback;
 const pointers = new Map();
+let inspection, pendingInspections = 0;
 let multi = false;
-let announcedCar, announcedBonus, workEffect, lastBand;
+let announcedCar, announcedBonus, workEffect, lastPreview, reliefImpact;
+const impactDetails = {
+  rookieAssist: ['rookie', '手順を短縮'],
+  protectedMiss: ['rookie', '手順キープ'],
+  supportBlock: ['support', '入力ミス無効'],
+  veteranComplete: ['veteran', '自動完成　回復ゲージ ＋1'],
+  shieldCharge: ['charge', 'バリア補充'],
+  shieldedExit: ['shield', 'バリア防御　ライフ維持']
+};
+const bonusIntroAge = () => game?.bonus ? rules.bonusTime - game.bonus.left : Infinity;
+function syncTimeStopAudio() {
+  const age = bonusIntroAge();
+  sound.silence(!!game && !game.paused && !game.over && age >= rules.clockStop && age < rules.clockStop + rules.clockHold);
+}
+function showReliefImpact(kind, label) {
+  reliefImpact = { kind, startedAt: game.clock };
+  const effect = $('relief-impact');
+  effect.dataset.kind = kind;
+  $('relief-impact-label').textContent = label;
+}
 const lineCanvases = Object.fromEntries(['background','belt','vehicles','people','effects']
   .map(name => [name, $('line-' + name)]));
-const bandNodes = rules.positionFactor.map((factor, index) => {
-  const band = document.createElement('span');
-  band.innerHTML = '<b>' + index * 10 + '%</b><small>×' + factor.toFixed(1) + '</small>';
-  $('position-bands').append(band);
-  return band;
-});
 const nf = new Intl.NumberFormat('ja-JP');
 const multiplierFormat = new Intl.NumberFormat('ja-JP', { minimumFractionDigits:2, maximumFractionDigits:2 });
 const names = ['ハンマー', 'ラジペン', 'トルクレンチ', 'ソケット', 'プラスビット'];
@@ -65,12 +81,23 @@ for (const tool of tools) {
 preloadArt([
   ...Object.values(assets.poses).flatMap(Object.values),
   ...assets.tractors.flatMap(Object.values),
-  ...assets.cutIns
+  ...assets.cutIns,
+  ...Object.values(assets.inspectorPoses)
 ]);
+$('inspection-dialogue').textContent = '検査員「' + inspectorScene.line + '」';
 $('hero').src = assets.home;
 $('over-portrait').src = assets.gameOver;
 
-function emit(key) {
+function emit(key, amount) {
+  syncTimeStopAudio();
+  if (impactDetails[key]) {
+    const [kind, label] = impactDetails[key];
+    showReliefImpact(kind, key === 'shieldCharge' ? label + ' ＋' + amount : label);
+    if (['supportBlock','veteranComplete','shieldCharge'].includes(key)) sound.effect(key);
+  }
+  if (key === 'success' && game.bonus) {
+    showReliefImpact('bonus', 'BONUS ＋' + nf.format(rules.bonusPerCommand * game.activeCar.model.commands.length));
+  }
   if (key === 'shiftComplete') {
     sound.effect(game.planReached ? 'success' : 'heal');
     if (game.planReached) sound.speak(game.over, 1);
@@ -78,6 +105,11 @@ function emit(key) {
   }
   if (key === 'relief') {
     if (game.cutIn.kind !== 3) playReliefCue(game.cutIn.kind);
+    return;
+  }
+  if (key === 'shieldedExit') {
+    pendingInspections++;
+    sound.effect('heal');
     return;
   }
   sound.effect(key === 'incomplete' ? 'miss' : key);
@@ -88,22 +120,47 @@ function emit(key) {
   if (key === 'success') feedback = { line: '組立完了', until: game.clock + 390 };
   if (key === 'miss' || key === 'protectedMiss') {
     workEffect = null;
-    feedback = { line: key === 'protectedMiss' ? '新米のサポート中　手順を最初から' : '入力ミス　手順を最初から',
+    feedback = { line: key === 'protectedMiss' ? 'ルーキーのサポート中　手順を保持' : '入力ミス　手順を最初から',
       until: game.clock + 520, danger: key === 'miss' };
   }
   if (key === 'incomplete' && game.life > 0) sound.speak(dialogue.incomplete, 1.12);
 }
 function playReliefCue(kind) {
   sound.effect('relief-' + relief[kind].art);
-  sound.speak(relief[kind].line, [1.12, 1, .95, .83, 1][kind]);
+  sound.speak(relief[kind].line, [1.12, 1, .95, .83, 1, 1.04][kind]);
 }
+const modeNames = { 4:'NORMAL MODE', 3:'HARD MODE', 2:'HELL MODE' };
+
+function chooseMode() {
+  if (read('skip-mode-select', false)) {
+    start();
+    return;
+  }
+  const choices = minimumTaktOptions.map(seconds => `<label class="mode-choice">
+    <input type="radio" name="start-mode" value="${seconds}" ${seconds === settings.minimum ? 'checked' : ''}>
+    <strong>${modeNames[seconds]}</strong><span>最低タクト ${seconds}秒</span>
+  </label>`).join('');
+  showPanel('mode', 'モード選択', `<div class="mode-choices">${choices}</div>
+    <label class="mode-skip"><input type="checkbox" id="skip-mode-select">次回から選択をスキップ</label>`,
+    [['confirmMode','ゲームスタート'], ['home','ホーム']]);
+  document.querySelector('input[name="start-mode"]:checked').focus();
+}
+
+function confirmMode() {
+  settings.minimum = normalizeMinimumTakt(document.querySelector('input[name="start-mode"]:checked')?.value);
+  save('settings', settings);
+  save('skip-mode-select', $('skip-mode-select').checked);
+  start();
+}
+
 function start() {
   sound.unlock();
   game = new Game(settings, Math.random, emit);
   endedAt = null;
-  announcedCar = announcedBonus = null;
+  announcedCar = announcedBonus = inspection = null;
+  pendingInspections = 0;
   sound.stopVoice();
-  lastSequence = lastCutIn = feedback = workEffect = null;
+  lastSequence = lastCutIn = feedback = workEffect = lastPreview = reliefImpact = null;
   pointers.clear();
   $('home').hidden = true;
   $('play').hidden = false;
@@ -114,6 +171,7 @@ function start() {
 }
 function home() {
   game = null;
+  syncTimeStopAudio();
   sound.stopVoice();
   $('home').hidden = false;
   $('play').hidden = true;
@@ -150,17 +208,21 @@ function pause() {
   pointers.clear();
   navigator.vibrate?.(0);
   showPanel('pause', '一時停止', '<p>組立ラインを停止しています。</p>',
-    [['resume','再開'], ['settings','設定'], ['start','リトライ'], ['home','ホーム']]);
+    [['resume','再開'], ['settings','設定'], ['retry','リトライ'], ['home','ホーム']]);
 }
 function showSettings() {
   showPanel('settings', '設定', `<div class="settings">
     <label>最低タクト <select id="minimum">${minimumTaktOptions.map(seconds => `<option value="${seconds}">${seconds}秒${seconds === defaults.minimum ? '（初期設定）' : ''}</option>`).join('')}</select></label>
+    <label>モード選択をスキップ <input id="skip-start-mode" type="checkbox"></label>
     <label>BGM音量 <input id="bgm" type="range" min="0" max="100"></label>
     <label>効果音音量 <input id="se" type="range" min="0" max="100"></label>
     <label>警告点滅 <input id="flash" type="checkbox"></label>
     <label>警告振動 <input id="vibration" type="checkbox"></label>
     <label>セリフ音声 <input id="voice" type="checkbox"></label>
   </div>`, [['back','戻る']]);
+  const skipMode = $('skip-start-mode');
+  skipMode.checked = read('skip-mode-select', false);
+  skipMode.addEventListener('change', () => save('skip-mode-select', skipMode.checked));
   for (const [key, value] of Object.entries(settings)) {
     const field = $(key);
     if (!field) continue;
@@ -202,10 +264,10 @@ function guide() {
   showGuide('guide', '遊び方', `<section>
     <h3>工具を順番に使う</h3>
     <p>トラクターは右から左へ流れます。車両の上で光っている工具を左から順に使い、作業区画の左端までに組み立てましょう。</p>
-    ${guideShot('ready','車両の上に工具の順番、画面下に工具ボタンがあります。',[[39,31,22,9],[.5,87,52,12],[53,87,35,12]])}
+    ${guideShot('ready','車両の上に工具の順番、画面下に工具ボタンがあります。',[[39,30,22,9],[.5,83,52,12],[53,83,35,12]])}
     <ul>
-      <li><strong>タップ</strong>　ハンマー・ラジペン・トルクレンチ。PCはクリックまたは <kbd>1</kbd>〜<kbd>3</kbd>。</li>
-      <li><strong>上フリック</strong>　ソケット・プラスビット。PCは上ドラッグまたは <kbd>4</kbd>・<kbd>5</kbd>。</li>
+      <li><strong>タップ</strong>　ハンマー・ラジペン・トルクレンチ</li>
+      <li><strong>上フリック</strong>　ソケット・プラスビット</li>
     </ul>
   </section><section>
     <h3>作業区画の表示を見分ける</h3>
@@ -217,7 +279,7 @@ function guide() {
     <p>左側の「警告区画」は80％からです。表示が「受付中」なら、警告区画内でも工具を使えます。</p>
   </section><section>
     <h3>ライフとミス</h3>
-    ${guideShot('ending','画面上部にライフと回復、中央にゲームオーバーの演出が表示されます。',[[53,0.5,40,7.3]])}
+    ${guideShot('ending','画面上部にライフと回復、中央にゲームオーバーの演出が表示されます。',[[57.6,.5,26.8,7.3]])}
     <ul>
       <li>ライフは3つ。入力ミスで手順が最初に戻ります。通常作業での累計ミスは作業結果に表示します。</li>
       <li>ライフを1つ使うのは、未完了で左端を通過したときと、リリーフを呼んだときです。ライフが0になると作業結果へ進みます。</li>
@@ -226,16 +288,22 @@ function guide() {
   </section><section>
     <h3>生産台数・得点・タクトタイム</h3>
     <p>画面上部に計画台数と生産台数が並びます。プレイ時間は最大8分。計画台数は設定した最低タクトから決まり、通常作業とボーナスで完成させた車両を生産台数に加えます。</p>
-    ${guideShot('ready','上段にタクト、速度レベル、配点倍率があります。',[[.5,8,99,11.5]])}
+    ${guideShot('ready','上段にタクト、速度レベル、現在の倍率と次の車両の工具順が表示されます。',[[.5,8,99,11.5]])}
     <p>通常作業の基礎点は、${Object.entries(rules.baseByCommands).map(([count, points]) => count + 'コマンドで' + points + '点').join('、')}です。タクトと完成位置に応じて倍率がかかります。</p>
-    <p>早く組み立てるほど得点倍率が上がります。タクトは8秒から始まり、通常車両を10台完成させるごとに次の車両から1秒短縮されます。最低タクトは設定で3秒（初期設定）または2秒を選べます。</p>
+    <h4>早期完了ボーナス</h4>
+    <p>車両を早く仕上げるほど、完成位置の倍率が高くなります。以下の倍率を通常作業の得点に適用します。</p>
+    <dl class="guide-position-bands">${rules.positionFactor.map((factor,index) =>
+      `<div><dt>${index * 10}〜${(index + 1) * 10}％未満</dt><dd>×${factor.toFixed(1)}</dd></div>`).join('')}</dl>
+    <p>タクトは8秒から始まり、通常車両を10台完成させるごとに次の車両から1秒短縮されます。最低タクトは設定で4秒（初期設定）・3秒・2秒から選べます。</p>
   </section>`);
 }
 
+const npcNames = { upstream:'前田（前工程）', downstream:'後藤（後工程）' };
+
 const characterProfiles = [
   ['player', 'プレイヤー', '中央の区画を担当。指定された工具を順番に使い、組立が終わると作業開始位置に戻ります。'],
-  ['upstream', '前工程', '右側の区画を担当。トラクターの乗降ステップ付近をインパクトで作業します。作業が遅れると、プレイヤーの区画に一時的に入ります。'],
-  ['downstream', '後工程', '左側の区画を担当。トルクレンチで車体やタイヤ周りを作業します。未完了の車両が流れてくると、プレイヤーに注意します。']
+  ['upstream', npcNames.upstream, '気が弱く体力に自信がないものの、周りに優しく気を配ります。右側の区画でトラクターの乗降ステップ付近をインパクトで作業します。'],
+  ['downstream', npcNames.downstream, '左側の区画を担当する検査員。トラクターに並走し、タブレットで検査項目を確認します。未完了の車両が流れてくると、プレイヤーに注意します。']
 ];
 
 function characters() {
@@ -248,21 +316,22 @@ function characters() {
 }
 
 const reliefHelp = {
-  rookie:'現在の車両の残りコマンドを半分（端数切り上げ）進めます。その車両でミスすると手順は戻りますが、ミス回数には加算されません。',
+  rookie:'現在の車両の残りコマンドを半分（端数切り上げ）進めます。その車両の入力ミスは手順を維持し、ミス回数にも加算されません。',
   support:'現在の車両を含む3台で入力ミスを無効にします。手順は保持されます。未完了で区画を出た場合はライフが減ります。',
-  line_adjuster:'現在の車両が区画を出るまで、車間を保ったままライン全体が75％の速度になります。次の車両は通常速度で搬送されます。',
-  veteran:'現在の車両と次の車両を自動で完成させます。',
-  mister_m:`時計が止まってから登場し、15秒間のボーナスが始まります。完成した車両は必要コマンド数×${rules.bonusPerCommand}点。ミスで手順は戻り、ボーナス中の回復用連続記録がリセットされます。`
+  line_adjuster:'現在の車両を含む3台の間、車間を保って通常の60％で搬送します。4台目から通常速度に戻ります。',
+  veteran:'現在と次の2台を自動で完成させ、完成ごとに回復ゲージが1つ進みます。',
+  mister_m:`時計が止まってから登場し、15秒間のボーナスが始まります。完成した車両は必要コマンド数×${rules.bonusPerCommand}点。ミスで手順は戻り、ボーナス中の回復用連続記録がリセットされます。終了時に組立途中の車両は、入力済みの手順とともに通常ラインに引き継ぎます。`,
+  inspector:'未完了の車両が区画を出るとき、バリアを1つ使ってライフ消費を防ぎます。残り2回以下なら3回まで補充し、3回以上なら1回ずつ上限なく積み増します。'
 };
 
 function reliefGuide() {
   const cards = [...relief].sort((a,b) => b.weight - a.weight).map(role => `<section class="guide-character">
     <img src="${assets.profiles[role.art]}" alt="${role.name}のバストアップ">
-    <h3>${role.name} <span>${role.weight}％</span></h3>
+    <h3>${role.name} <span>レア度　${'☆'.repeat(role.rarity)}</span></h3>
     <p>${reliefHelp[role.art]}</p>
   </section>`).join('');
   showGuide('reliefGuide', 'リリーフマン紹介', `<section>
-    <p>ライフが2つ以上あるとき、「リリーフ」ボタンまたはPCの <kbd>R</kbd> で呼べます。ライフを1つ消費して5人から抽選され、回復で呼び出し枠がリセットされるまで最大2回使えます。</p>
+    <p>ライフが2つ以上あるとき、「リリーフ」ボタンをタップして呼べます。ライフを1つ消費して抽選され、回復で呼び出し枠がリセットされるまで最大2回使えます。</p>
     </section><div class="guide-character-grid guide-relief-grid">${cards}</div>`);
 }
 function scores() {
@@ -283,9 +352,9 @@ function results() {
     ['ボーナススコア',game.bonusPoints,'点'],['到達タクト',game.takt/1000,'秒'],['リリーフ',game.calls,'回'],['入力ミス',game.misses,'回']];
   showPanel('results','作業結果', '<p>' + game.over + '</p><dl class="stats">' +
     stats.map(([label,value,unit],i) => `<div class="${i ? '' : 'total'}"><dt>${label}</dt><dd>${nf.format(value)} ${unit}</dd></div>`).join('') +
-    '</dl>', [['start','リトライ'],['home','ホーム']]);
+    '</dl>', [['retry','リトライ'],['home','ホーム']]);
 }
-const actions = { start, home, pause, settings:showSettings,
+const actions = { start:chooseMode, confirmMode, retry:start, home, pause, settings:showSettings,
   playSettings() {
     if (!game || game.over) return;
     pause();
@@ -324,7 +393,7 @@ document.addEventListener('keydown', event => {
   if (panel) return;
   const id = Number(event.key) - 1;
   if (/^[1-5]$/.test(event.key)) game.input(id, tools[id].gesture);
-  if (event.key.toLowerCase() === 'r') game.call();
+  if (event.key.toLowerCase() === 'r') actions.relief();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && game && !game.paused && !game.over) pause();
@@ -351,6 +420,37 @@ document.addEventListener('pointerup', event => {
   game?.input(press.id, gesture);
 });
 
+function drawInspection() {
+  const caption = $('inspection-dialogue');
+  if (game.over) {
+    inspection = null;
+    pendingInspections = 0;
+  } else if (!game.bonus) {
+    if (inspection) {
+      inspection.age += game.clock - inspection.lastClock;
+      if (inspection.age >= inspectorScene.end) inspection = null;
+    }
+    if (!inspection && pendingInspections) {
+      pendingInspections--;
+      const downX = stationWorker(game.normalVehicles(), 'downstream').x;
+      inspection = { age:0, lastClock:game.clock, downX, phase:'' };
+    }
+  }
+  if (inspection) inspection.lastClock = game.clock;
+  const age = inspection?.age ?? -1;
+  const phase = age < 0 ? '' : age < inspectorScene.slap ? 'approach' :
+    age < inspectorScene.dialogue ? 'slap' : age < inspectorScene.kiss ? 'dialogue' :
+    age < inspectorScene.retreat ? 'kiss' : 'retreat';
+  if (inspection && phase !== inspection.phase) {
+    if (phase === 'slap') sound.effect('inspectorSlap');
+    if (phase === 'dialogue') sound.speak(inspectorScene.line);
+    if (phase === 'kiss') sound.effect('inspectorKiss');
+    inspection.phase = phase;
+  }
+  caption.hidden = phase !== 'dialogue' || !!game.bonus;
+  stage.dataset.inspection = phase;
+}
+
 function draw() {
   const car = game.activeCar;
   const { bonus } = game;
@@ -362,21 +462,34 @@ function draw() {
   $('shift-clock').classList.toggle('low-time', seconds <= 30);
   $('life').textContent = '♥'.repeat(game.life) + '♡'.repeat(rules.lives-game.life);
   $('life').classList.toggle('heal', game.clock - game.healedAt < 600);
+  $('shield-count').textContent = nf.format(game.shields);
+  $('shield-cell').classList.toggle('charged', game.shields > 0);
   $('recovery').textContent = (bonus?.streak ?? game.streak) + '/3';
   $('takt').textContent = bonus ? (bonus.left / 1000).toFixed(1) + '秒' : game.takt / 1000 + '秒';
-  const band = Math.min(bandNodes.length - 1, Math.floor(game.position * bandNodes.length));
+  const band = Math.min(rules.positionFactor.length - 1, Math.floor(game.position * rules.positionFactor.length));
   const nextSerial = (Math.floor((game.normalCount - Number(game.car.done)) / rules.taktInterval) + 1) * rules.taktInterval;
   $('speed-level').textContent = 'Lv.' + (1 + (rules.startTakt - game.takt) / 1000);
   const speedReadout = $('next-takt');
   const adjusted = game.conveyorSpeedFactor !== 1 && !game.over;
   speedReadout.classList.toggle('adjusted', adjusted);
+  stage.classList.toggle('line-adjusted', adjusted);
+  stage.style.setProperty('--lamp-phase', String((game.clock % 1000) / 1000));
   speedReadout.textContent = adjusted ? '搬送速度 ' + Math.round(game.conveyorSpeedFactor * 100) + '％' :
     game.takt === game.settings.minimum * 1000 ? '最低タクト到達' :
     nextSerial <= game.normalCount ? '次の車両から短縮' : '次の短縮まで あと ' + (nextSerial - game.normalCount) + ' 台';
   $('factor').textContent = bonus ? 'BONUS' : '×' + multiplierFormat.format(rules.taktFactor[game.takt / 1000] * (car.delayed ? rules.delayFactor : 1) * rules.positionFactor[band]);
-  if (lastBand !== (bonus ? -1 : band)) {
-    lastBand = bonus ? -1 : band;
-    bandNodes.forEach((node, index) => node.classList.toggle('selected', index === lastBand));
+  const nextModel = bonus ? null : game.pending?.model;
+  const preview = nextModel?.id ?? (bonus ? 'bonus' : 'waiting');
+  if (lastPreview !== preview) {
+    lastPreview = preview;
+    const sequence = $('next-sequence');
+    if (nextModel) sequence.replaceChildren(...nextModel.commands.map(id => {
+      const tile = document.createElement('span');
+      tile.title = names[id];
+      tile.append(icon(id));
+      return tile;
+    }));
+    else sequence.textContent = bonus ? 'ボーナス中' : '搬入待ち';
   }
   $('relief').disabled = !game.canCall;
   stage.classList.toggle('bonus-stage', !!bonus);
@@ -419,13 +532,23 @@ function draw() {
   }
   const downstreamAngry = !bonus && time < game.downstreamAngryUntil;
   const message = warning ? dialogue.time : game.warning ? '警告　搬送限界まであと少し' :
-    downstreamAngry ? '後工程「' + dialogue.incomplete + '」 ライフ −1' :
-    game.occupied ? '前工程の作業中　「' + dialogue.upstream + '」' :
-    time < game.reactionUntil ? '前工程　「' + dialogue.surprised + '」' :
+    downstreamAngry ? npcNames.downstream + '「' + dialogue.incomplete + '」 ライフ −1' :
+    game.occupied ? npcNames.upstream + '「' + dialogue.upstream + '」' :
+    time < game.reactionUntil ? npcNames.upstream + '「' + dialogue.surprised + '」' :
     feedback && time < feedback.until ? feedback.line : game.support ? 'サポート中　残り ' + game.support + ' 台' : '';
   if ($('notice').textContent !== message) $('notice').textContent = message;
   $('notice').className = 'notice' + (game.warning || downstreamAngry || (message === feedback?.line && feedback.danger) ? ' danger' : '') +
     (warning && settings.flash && !game.paused ? ' blink' : '');
+  const impact = $('relief-impact');
+  const impactAge = reliefImpact ? time - reliefImpact.startedAt : Infinity;
+  const impactDuration = reliefImpact?.kind === 'shield' ? inspectorScene.slap : 1250;
+  impact.hidden = impactAge >= impactDuration || game.over;
+  const pulse = impact.hidden ? 0 : Math.max(0, 1 - impactAge / 720);
+  impact.style.setProperty('--impact-pulse', pulse);
+  stage.classList.toggle('relief-motion', !!settings.flash);
+  $('shield-cell').classList.toggle('relief-highlight', !impact.hidden && reliefImpact.kind === 'charge');
+  $('recovery').classList.toggle('relief-highlight', !impact.hidden && reliefImpact.kind === 'veteran');
+
   const cutin = $('cutin');
   cutin.hidden = !game.cutIn || time < game.cutIn.startedAt || time >= game.cutIn.until;
   if (!cutin.hidden) {
@@ -435,9 +558,11 @@ function draw() {
     const exit = Math.max(0, (age - rules.cutIn + rules.cutInExit) / rules.cutInExit);
     const travel = Math.max((1 - entry) ** 2, exit ** 2);
     cutin.style.setProperty('--travel', String(travel));
-    cutin.style.setProperty('--shine', String(1 - entry));
+    cutin.style.setProperty('--shine', settings.flash ? String(Math.max(0, 1 - Math.abs(age - rules.cutInEntry) / 380)) : '0');
     if (lastCutIn !== game.cutIn) {
       cutin.dataset.kind = relief[kind].art;
+      cutin.dataset.rarity = relief[kind].rarity;
+      $('cutin-stars').textContent = '★'.repeat(relief[kind].rarity);
       $('portrait').src = assets.cutIns[kind];
       $('speaker').textContent = relief[kind].name;
       $('quote').textContent = relief[kind].line;
@@ -445,7 +570,7 @@ function draw() {
       if (kind === 3) playReliefCue(kind);
     }
   }
-  const introAge = bonus ? rules.bonusTime - bonus.left : Infinity;
+  const introAge = bonusIntroAge();
   const clock = $('stop-clock');
   const locked = introAge >= rules.clockStop;
   clock.hidden = introAge >= rules.clockStop + rules.clockHold + rules.cutInEntry;
@@ -466,7 +591,8 @@ function draw() {
   $('progress').setAttribute('aria-valuenow', Math.floor(progress));
   $('progress-fill').classList.toggle('bonus', !!bonus);
   $('progress-fill').style.width = progress + '%';
-  paintLine(lineCanvases, game, workEffect);
+  drawInspection();
+  paintLine(lineCanvases, game, workEffect, inspection);
   for (const canvas of document.querySelectorAll('[data-tool-icon]')) toolArt(canvas, Number(canvas.dataset.toolIcon));
 }
 function resize() {
@@ -493,6 +619,7 @@ function frame(now) {
   previous = now;
   if (game && panel !== 'results') {
     game.update(dt);
+    syncTimeStopAudio();
     draw();
     if (game.over) {
       if (endedAt === null) {
@@ -506,7 +633,7 @@ function frame(now) {
           $('shift-ending').hidden = false;
         } else {
           $('game-over').hidden = false;
-          $('over-line').textContent = '後工程　「' + dialogue.ending + '」';
+          $('over-line').textContent = npcNames.downstream + '「' + dialogue.ending + '」';
         }
       }
       if (now - endedAt >= rules.ending) results();
