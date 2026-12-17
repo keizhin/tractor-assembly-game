@@ -4,16 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#162629">
-<title>今日もトラクター組立</title>
-<link rel="stylesheet" href="./src/style.css?v=75682b6b18eb">
-<link rel="stylesheet" href="./src/line.css?v=75682b6b18eb">
-<script type="module" src="./src/main.js?v=75682b6b18eb"></script>
+<title>今日もトラクター生産 〜MIX生産の波に乗れ！〜</title>
+<link rel="stylesheet" href="./src/style.css?v=4c7ec6829a89">
+<link rel="stylesheet" href="./src/line.css?v=4c7ec6829a89">
+<script type="module" src="./src/main.js?v=4c7ec6829a89"></script>
 </head>
 <body>
 <main id="app">
   <section id="home" class="screen home">
     <img id="hero" class="home-art" alt="" fetchpriority="high">
-    <h1 class="home-title"><span>今日も</span><strong>トラクター組立</strong></h1>
+    <h1 class="home-title"><img id="home-title-logo" alt="今日もトラクター生産 〜MIX生産の波に乗れ！〜"></h1>
+    <img id="home-nickname-logo" class="home-nickname" alt="今日トラ！">
     <nav class="menu" aria-label="ゲームメニュー">
       <button class="primary" data-action="start"><span class="menu-icon" aria-hidden="true">▶</span>ゲームスタート<span class="menu-chevron" aria-hidden="true">»</span></button>
       <button data-action="guide"><span class="menu-icon" aria-hidden="true">▤</span>遊び方<span class="menu-chevron" aria-hidden="true">»</span></button>
@@ -39,7 +40,7 @@
     </header>
     <div class="hud-secondary">
       <div class="readout"><span>タクトタイム</span><strong id="takt"></strong></div>
-      <div class="readout speed"><span>速度レベル <strong id="speed-level"></strong></span><span id="next-takt"></span></div>
+      <div class="readout speed"><span>速度レベル <strong id="speed-level"></strong></span><span id="next-takt"></span><span id="takt-wave" role="status" hidden><span id="takt-wave-heading"></span><span id="takt-wave-pattern"></span></span></div>
       <div class="readout multiplier"><span>現在のポイント倍率</span><strong id="factor"></strong></div>
       <div class="readout upcoming"><span>次のトラクター</span><div id="next-sequence" aria-label="次の車両の工具順"></div></div>
     </div>
@@ -66,8 +67,16 @@
       <aside class="cutin" id="cutin" aria-label="リリーフ登場" hidden>
         <span class="cutin-stars" id="cutin-stars" aria-hidden="true"></span>
         <img id="portrait" width="836" height="470" alt="">
-        <div class="cutin-caption" role="status"><strong id="speaker"></strong><div id="quote"></div></div>
+        <div class="cutin-caption" role="status">
+          <strong id="speaker"></strong>
+          <div class="relief-ability" id="cutin-ability"></div>
+          <div id="quote"></div>
+        </div>
       </aside>
+      <div class="relief-recap" id="relief-recap" aria-hidden="true" hidden>
+        <strong id="relief-recap-name"></strong>
+        <div class="relief-ability" id="relief-recap-ability"></div>
+      </div>
       <div id="stop-clock" class="stop-clock" aria-hidden="true" hidden>
         <i class="clock-hand clock-short"></i><i class="clock-hand clock-long"></i>
       </div>
@@ -78,7 +87,13 @@
       </div>
       <div class="progress" id="progress" role="progressbar" aria-label="搬送位置"><i id="progress-fill"></i></div>
     </div>
-    <footer class="controls"><div id="toolbox" class="toolbox"></div><button id="relief" data-action="relief">リリーフ <kbd>R</kbd></button></footer>
+    <footer class="controls">
+      <div id="toolbox" class="toolbox"></div>
+      <button id="relief" data-action="relief" aria-describedby="relief-cost">
+        <span class="andon-switch"><i aria-hidden="true"></i><span>リリーフ <kbd>R</kbd></span></span>
+        <span class="andon-cost" id="relief-cost">ライフ −1</span>
+      </button>
+    </footer>
   </section>
 
   <section id="panel" class="screen panel" hidden>
@@ -91,14 +106,14 @@
 </main>
 <p id="startup-error" hidden role="status"
   style="position:fixed;z-index:100;inset:auto 1rem 1rem;padding:1rem;background:#132e45;color:white;border:1px solid #a8ddf5;border-radius:.5rem">
-  ゲームを読み込めませんでした。<a id="startup-retry" href="./?v=75682b6b18eb" style="color:#a6eaff">最新版を読み直す</a>
+  ゲームを読み込めませんでした。<a id="startup-retry" href="./?v=4c7ec6829a89" style="color:#a6eaff">最新版を読み直す</a>
 </p>
 <script>
   setTimeout(function () {
     var tools = document.getElementById('toolbox');
     var styles = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
     if (tools && tools.children.length && styles.every(function (link) { return !!link.sheet; })) return;
-    document.getElementById('startup-retry').href = './?v=75682b6b18eb&retry=' + Date.now();
+    document.getElementById('startup-retry').href = './?v=4c7ec6829a89&retry=' + Date.now();
     document.getElementById('startup-error').hidden = false;
   }, 8000);
 </script>

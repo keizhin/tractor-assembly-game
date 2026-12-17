@@ -1,8 +1,8 @@
-import { tools, rules, inspectorScene, defaults, minimumTaktOptions, normalizeMinimumTakt, relief, dialogue, assets } from './config.js?v=75682b6b18eb';
-import { Game } from './game.js?v=75682b6b18eb';
-import { toolArt, preloadArt } from './art.js?v=75682b6b18eb';
-import { paintLine, stationWorker } from './line.js?v=75682b6b18eb';
-import { Sound } from './audio.js?v=75682b6b18eb';
+import { tools, rules, inspectorScene, defaults, minimumTaktOptions, normalizeMinimumTakt, relief, dialogue, assets } from './config.js?v=4c7ec6829a89';
+import { Game } from './game.js?v=4c7ec6829a89';
+import { toolArt, preloadArt } from './art.js?v=4c7ec6829a89';
+import { paintLine, stationWorker } from './line.js?v=4c7ec6829a89';
+import { Sound } from './audio.js?v=4c7ec6829a89';
 
 const localPreview = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
   ? new URLSearchParams(location.search).get('test-relief')?.replaceAll('-', '_')
@@ -26,6 +26,9 @@ if (savedSettings?.minimum !== undefined && savedSettings.minimum !== settings.m
 const sound = new Sound(settings);
 let game, panel, endedAt = null, previous, lastSequence, lastCutIn, feedback;
 const pointers = new Map();
+let firstPlay = !read('first-play-started', false);
+let tutorialCar, visibleToolHint;
+const toolHints = new Map();
 let inspection, pendingInspections = 0;
 let multi = false;
 let announcedCar, announcedBonus, workEffect, lastPreview, reliefImpact;
@@ -36,6 +39,15 @@ const impactDetails = {
   veteranComplete: ['veteran', '自動完成　回復ゲージ ＋1'],
   shieldCharge: ['charge', 'バリア補充'],
   shieldedExit: ['shield', 'バリア防御　ライフ維持']
+};
+const reliefRecapTime = 2400;
+const reliefAbility = {
+  rookie: () => '残り手順を半分進行・ミスでも手順維持',
+  support: () => '3台の入力ミスを無効',
+  veteran: () => '2台を自動完成・1台ごとに回復＋1',
+  line_adjuster: () => rules.adjustmentCars + '台の搬送速度を' + Math.round(rules.adjustmentSpeed * 100) + '％に',
+  inspector: () => 'バリア残り' + nf.format(game.shields) + '回・未完了退出でライフ維持',
+  mister_m: () => rules.bonusTime / 1000 + '秒のボーナス・工具数×' + rules.bonusPerCommand + '点'
 };
 const bonusIntroAge = () => game?.bonus ? rules.bonusTime - game.bonus.left : Infinity;
 function syncTimeStopAudio() {
@@ -75,7 +87,13 @@ for (const tool of tools) {
     ? '<b class="gesture-symbol" aria-hidden="true">●</b> タッチ'
     : '<b class="gesture-symbol" aria-hidden="true">↑</b> フリック') +
     ' <kbd>' + (tool.id + 1) + '</kbd></small>';
-  button.append(icon(tool.id), label);
+  const hint = document.createElement('span');
+  hint.className = 'tool-hint';
+  hint.textContent = tool.gesture === 'tap' ? 'タップ' : '↑フリック';
+  hint.hidden = true;
+  hint.setAttribute('aria-hidden', 'true');
+  toolHints.set(tool.id, hint);
+  button.append(icon(tool.id), label, hint);
   $('toolbox').append(button);
 }
 preloadArt([
@@ -86,6 +104,8 @@ preloadArt([
 ]);
 $('inspection-dialogue').textContent = '検査員「' + inspectorScene.line + '」';
 $('hero').src = assets.home;
+$('home-title-logo').src = assets.homeTitle;
+$('home-nickname-logo').src = assets.homeNickname;
 $('over-portrait').src = assets.gameOver;
 
 function emit(key, amount) {
@@ -156,6 +176,11 @@ function confirmMode() {
 function start() {
   sound.unlock();
   game = new Game(settings, Math.random, emit);
+  tutorialCar = firstPlay ? game.car : undefined;
+  if (firstPlay) {
+    firstPlay = false;
+    save('first-play-started', true);
+  }
   endedAt = null;
   announcedCar = announcedBonus = inspection = null;
   pendingInspections = 0;
@@ -474,7 +499,18 @@ function draw() {
   speedReadout.classList.toggle('adjusted', adjusted);
   stage.classList.toggle('line-adjusted', adjusted);
   stage.style.setProperty('--lamp-phase', String((game.clock % 1000) / 1000));
+  const wave = game.taktWave;
+  const waveReadout = $('takt-wave');
+  const waveMessage = wave?.pattern === 'more-flick-tools' ? 'ソケット⇄プラスビット増' :
+    wave?.pattern === 'more-gesture-changes' ? 'タップ⇄上フリック増' : 'タップ⇄上フリック中心';
+  if (wave) {
+    const heading = '短縮後' + wave.cars + '台の傾向 ';
+    if ($('takt-wave-heading').textContent !== heading) $('takt-wave-heading').textContent = heading;
+    if ($('takt-wave-pattern').textContent !== waveMessage) $('takt-wave-pattern').textContent = waveMessage;
+  }
+  waveReadout.hidden = !wave;
   speedReadout.textContent = adjusted ? '搬送速度 ' + Math.round(game.conveyorSpeedFactor * 100) + '％' :
+    wave ? (wave.remaining > 0 ? 'あと1台で' : '次の車両から') + wave.seconds + '秒へ' :
     game.takt === game.settings.minimum * 1000 ? '最低タクト到達' :
     nextSerial <= game.normalCount ? '次の車両から短縮' : '次の短縮まで あと ' + (nextSerial - game.normalCount) + ' 台';
   $('factor').textContent = bonus ? 'BONUS' : '×' + multiplierFormat.format(rules.taktFactor[game.takt / 1000] * (car.delayed ? rules.delayFactor : 1) * rules.positionFactor[band]);
@@ -506,6 +542,13 @@ function draw() {
   $('warning-zone').classList.toggle('alarm', game.warning);
   $('warning-zone').classList.toggle('lit', game.warning && (!settings.flash || Math.floor(game.clock / 170) % 2 === 0));
   const stepIndex = car.missed ? -1 : car.step;
+  const nextHint = car === tutorialCar && !bonus && !game.paused && !game.over && zoneState === 'ready'
+    ? toolHints.get(car.model.commands[stepIndex]) : undefined;
+  if (nextHint !== visibleToolHint) {
+    if (visibleToolHint) visibleToolHint.hidden = true;
+    if (nextHint) nextHint.hidden = false;
+    visibleToolHint = nextHint;
+  }
   const sequence = car.model.commands.join('') + ':' + stepIndex;
   if (sequence !== lastSequence) {
     lastSequence = sequence;
@@ -550,7 +593,20 @@ function draw() {
   $('recovery').classList.toggle('relief-highlight', !impact.hidden && reliefImpact.kind === 'veteran');
 
   const cutin = $('cutin');
+  const recap = $('relief-recap');
   cutin.hidden = !game.cutIn || time < game.cutIn.startedAt || time >= game.cutIn.until;
+  recap.hidden = !game.cutIn || game.over || time < game.cutIn.until ||
+    time >= game.cutIn.until + reliefRecapTime;
+  if (!cutin.hidden || !recap.hidden) {
+    const role = relief[game.cutIn.kind];
+    const ability = reliefAbility[role.art]();
+    if ($('cutin-ability').textContent !== ability) {
+      $('cutin-ability').textContent = ability;
+      $('relief-recap-ability').textContent = ability;
+      $('relief-recap-name').textContent = role.name;
+      recap.dataset.rarity = role.rarity;
+    }
+  }
   if (!cutin.hidden) {
     const {kind, startedAt} = game.cutIn;
     const age = time - startedAt;

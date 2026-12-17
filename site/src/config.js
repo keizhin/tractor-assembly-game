@@ -1,4 +1,4 @@
-import vehicles from './vehicles-data.js?v=75682b6b18eb';
+import vehicles from './vehicles-data.js?v=4c7ec6829a89';
 
 export const { tools, tractors, normalWeights, bonusWeights } = vehicles;
 export const rules = {
@@ -41,35 +41,39 @@ export const dialogue = {
   ending: 'おい！ ライフを全部使い切っただろ！ 今日はここまでだ！'
 };
 
-const art = name => './src/assets/art/' + name + '.png?v=75682b6b18eb';
-const audio = name => './src/assets/audio/' + name + '.wav?v=75682b6b18eb';
-const people = ['player', 'upstream', 'downstream'];
+const art = name => './src/assets/art/' + name + '.png?v=4c7ec6829a89';
+const audio = name => './src/assets/audio/' + name + '.wav?v=4c7ec6829a89';
+const characters = { player:'player', upstream:'maeda', downstream:'goto' };
 const tracks = ['home', 'play', 'bonus', 'results'];
 const cues = ['tool0', 'tool1', 'tool2', 'tool3', 'tool4', 'success', 'miss',
   'warning', 'heal', 'stopTime', 'resumeTime', 'over', ...relief.map(role => 'relief-' + role.art)];
 export const assets = {
   tractors: Array.from({ length: 7 }, (_, i) => ({
-    open: art('registered/tractor-' + (i + 1) + '-open'),
-    closed: art('registered/tractor-' + (i + 1) + '-closed')
+    open: art('tractors/tractor-' + (i + 1) + '-open'),
+    closed: art('tractors/tractor-' + (i + 1) + '-closed')
   })),
   poses: {
     player: Object.fromEntries(['rear0','rear1','rearHammer','rearPliers','rearSocket','rearPhillips','hammer','pliers','torque','socket','phillips','sad','walk0','walkPassing0','walk1','walkPassing1']
-      .map(pose => [pose, art('white-gloves/player-' + (pose === 'rearPhillips' ? 'rearPhillips-pen-aligned-bit' : pose))])),
+      .map(pose => [pose, art('characters/player/' + (pose === 'rearPhillips' ? 'rearPhillips-pen-impact' : pose))])),
     upstream: Object.fromEntries(['rear0','rear1','crouch','retreat','surprised','walk0','walkPassing0','walk1','walkPassing1','work']
-      .map(pose => [pose, art('white-gloves/upstream-' + pose)])),
+      .map(pose => [pose, art('characters/maeda/' + pose)])),
     downstream: Object.fromEntries(['angry','surprised','walk0','walkPassing0','walk1','walkPassing1','work','inspect']
-      .map(pose => [pose, art('white-gloves/downstream-' + (pose === 'inspect' ? 'inspect-tablet' : pose))]))
+      .map(pose => [pose, art('characters/goto/' + (pose === 'inspect' ? 'inspect-tablet' : pose))]))
   },
   inspectorPoses: Object.fromEntries(['walk0','walk1','slap','talk','kiss']
-    .map(pose => [pose, art('inspector-scene/' + pose)])),
-  people: Object.fromEntries(people.map(name => [name, art('white-gloves/' + name + '-standing')])),
-  tools: Array.from({ length: 5 }, (_, i) => art(i === 4 ? 'tool-4-pen-impact-aligned-bit' : 'tool-' + i)),
-  cutIns: relief.map(role => art('relief-rarity/cutins/' + role.art + (role.art === 'support' ? '' : '-final'))),
-  guide: Object.fromEntries(['ready','complete','occupied','ending'].map(name => [name, art('guide/white-gloves-' + name)])),
-  profiles: Object.fromEntries([...people, ...relief.map(role => role.art)]
-    .map(name => [name, art(name === 'player' ? 'player-hair/profile' : name === 'upstream' ? 'shared-workwear/profile-upstream' : name === 'downstream' ? 'goto-cap/profile' : ['rookie','support','veteran','line_adjuster'].includes(name) ? 'relief-rarity/profiles/' + name + (['rookie','support'].includes(name) ? '-strapless' : '') : 'profiles/' + name)])),
-  gameOver: art('white-gloves/game-over'),
-  home: art('white-gloves/home-factory'), background: art('factory'), lineBackground: art('factory-line'), lineWalls: art('factory-walls'), belt: '', speed: '', warning: '', recovery: '',
-  music: Object.fromEntries(tracks.map(name => [name, audio(name)])),
-  sounds: Object.fromEntries(cues.map(name => [name, audio(name)]))
+    .map(pose => [pose, art('characters/inspector/' + pose)])),
+  people: Object.fromEntries(Object.entries(characters).map(([role, name]) => [role, art('characters/' + name + '/standing')])),
+  tools: ['hammer','pliers','torque-wrench','impact-socket','pen-impact-phillips'].map(name => art('tools/' + name)),
+  cutIns: relief.map(role => art('relief-cutins/' + role.art)),
+  guide: Object.fromEntries(['ready','complete','occupied','ending'].map(name => [name, art('guide/current/' + name)])),
+  profiles: Object.fromEntries([
+    ...Object.entries(characters).map(([role, name]) => [role, art('portraits/' + name)]),
+    ...relief.map(role => [role.art, art('portraits/relief/' + role.art)])
+  ]),
+  gameOver: art('scenes/game-over-goto'),
+  home: art('home/factory-background'), homeTitle: art('home/title-logo'), homeNickname: art('home/kyotora-logo'),
+  background: art('factory/overview'), lineBackground: art('factory/assembly-line'), lineWalls: art('factory/walls-and-ceiling'),
+  belt: '', speed: '', warning: '', recovery: '',
+  music: Object.fromEntries(tracks.map(name => [name, audio('bgm/' + name)])),
+  sounds: Object.fromEntries(cues.map(name => [name, audio('effects/' + name)]))
 };

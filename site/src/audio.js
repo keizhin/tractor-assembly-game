@@ -1,4 +1,4 @@
-import { assets } from './config.js?v=75682b6b18eb';
+import { assets } from './config.js?v=4c7ec6829a89';
 
 const tracks = {
   home: [55, 55, 82, 55, 65, 55, 98, 82],

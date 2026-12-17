@@ -94,35 +94,23 @@ kbd{font-size:.8em;color:#cae0d8;font-family:ui-monospace,monospace}
 }
 .home-title {
   position:absolute;
-  top:4%;
+  top:2.5%;
   left:25%;
-  max-width:72%;
+  width:64%;
+  height:33.5%;
   margin:0;
-  padding: .15em .55em .34em;
-  text-align:center;
-  line-height:1.02;
-  font-size:8.05cqw;
-  font-weight:1000;
-  font-style:italic;
-  color:#f3fbff;
-  background:linear-gradient(150deg,#1b5178e8,#0a2445f2 38%,#0d3451d9);
-  border:.045em solid #c4eaff;
-  border-radius:.35em .13em;
-  box-shadow:0 0 .16em #75d7fd, inset 0 0 .25em #4393ba8c, 0 .07em .16em #030d20;
+  pointer-events:none;
 }
-.home-title span { display:block; font-size:.65em; letter-spacing:.06em; text-shadow:0 .06em #102d4b; }
-.home-title strong {
-  display:block;
-  font-weight:inherit;
-  white-space:nowrap;
-  letter-spacing:-.055em;
-  color:#ffc326;
-  background:linear-gradient(#fff17c,#ffc11b 38%,#ff7720 73%,#e94a05);
-  background-clip:text;
-  -webkit-background-clip:text;
-  -webkit-text-fill-color:transparent;
-  -webkit-text-stroke:.014em #fff1a8;
-  filter:drop-shadow(.025em .045em 0 #752d13) drop-shadow(0 .035em .025em #050f23);
+.home-title img, .home-nickname { display:block; object-fit:contain; }
+.home-title img { width:100%; height:100%; }
+.home-nickname {
+  position:absolute;
+  top:3%;
+  right:2.6%;
+  width:14.7%;
+  height:11%;
+  filter:drop-shadow(0 2px 6px #061022aa);
+  pointer-events:none;
 }
 .home .menu {
   position:absolute;
@@ -179,7 +167,8 @@ kbd{font-size:.8em;color:#cae0d8;font-family:ui-monospace,monospace}
   .home { width:100%; height:100%; }
   .home-art { object-position:33% center; }
   .home::after { background:linear-gradient(0deg,#081b35dc,transparent 75%); }
-  .home-title { top:8%; left:7%; width:86%; max-width:none; font-size:11cqw; }
+  .home-title { top:11%; left:7%; width:86%; height:19%; }
+  .home-nickname { top:3%; right:7%; width:27%; height:8%; }
   .home .menu { top:auto; bottom:7%; right:7%; width:78%; height:min(47%,98cqw); gap:2cqw; }
   .home .menu button, .home .menu .primary { font-size:5.5cqw; }
   .home .menu [data-action="characters"] { font-size:5.5cqw; }

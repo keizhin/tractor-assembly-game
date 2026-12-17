@@ -1,5 +1,5 @@
-import { conveyor, crossing, bodyEdges, spacing } from './conveyor.js?v=75682b6b18eb';
-import { rules, minimumTaktOptions, normalizeMinimumTakt, tractors, tools, relief, normalWeights, bonusWeights } from './config.js?v=75682b6b18eb';
+import { conveyor, crossing, bodyEdges, spacing } from './conveyor.js?v=4c7ec6829a89';
+import { rules, minimumTaktOptions, normalizeMinimumTakt, tractors, tools, relief, normalWeights, bonusWeights } from './config.js?v=4c7ec6829a89';
 
 export function weighted(weights, random) {
   let pick = random() * weights.reduce((sum, weight) => sum + weight, 0);
@@ -9,6 +9,31 @@ export function weighted(weights, random) {
 function normalTakt(completed, minimum) {
   return Math.max(normalizeMinimumTakt(minimum) * 1000,
     rules.startTakt - Math.floor(completed / rules.taktInterval) * 1000);
+}
+
+const weightsForSerial = serial => normalWeights.findLast(row => row.from <= serial).weights;
+const taktWaveCars = 3;
+
+const modelSwitches = tractors.map(({commands}) => {
+  let betweenGestures = 0;
+  let betweenFlickTools = 0;
+  for (let i = 1; i < commands.length; i++) {
+    const previous = tools[commands[i - 1]];
+    const current = tools[commands[i]];
+    if (previous.gesture !== current.gesture) betweenGestures++;
+    else if (current.gesture === 'flickUp' && previous.id !== current.id) betweenFlickTools++;
+  }
+  return { betweenGestures, betweenFlickTools };
+});
+
+function expectedSwitches(firstSerial, key) {
+  let count = 0;
+  for (let i = 0; i < taktWaveCars; i++) {
+    const weights = weightsForSerial(firstSerial + i);
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    count += weights.reduce((sum, weight, model) => sum + weight * modelSwitches[model][key], 0) / total;
+  }
+  return count;
 }
 
 // Allow a full work zone for the first vehicle and the widest supported
@@ -54,6 +79,23 @@ export class Game {
   get activeCar() { return this.bonus ? this.bonus.car : this.car; }
   get occupied() { return !this.bonus && this.car.delayed && !this.car.missed && this.position < rules.delayEnd; }
   get warning() { return !this.bonus && this.position >= rules.warning && !this.car.done && !this.car.missed; }
+  get taktWave() {
+    const minimum = normalizeMinimumTakt(this.settings.minimum);
+    if (this.bonus || this.over || this.takt <= minimum * 1000) return null;
+    const shortenedAt = (Math.floor((rules.startTakt - this.takt) / 1000) + 1) * rules.taktInterval;
+    const remaining = shortenedAt - this.normalCount;
+    if (remaining > 1) return null;
+
+    // Only read the configured mix. Sampling here would change future vehicles.
+    const first = shortenedAt + this.missedCars + 1;
+    const change = key => expectedSwitches(first, key) - expectedSwitches(first - taktWaveCars, key);
+    const gestures = change('betweenGestures');
+    const flickTools = change('betweenFlickTools');
+    const pattern = flickTools > 1e-8 ? 'more-flick-tools' :
+      gestures > 1e-8 ? 'more-gesture-changes' : 'gesture-mix';
+    return { remaining, seconds:normalTakt(shortenedAt, minimum) / 1000, cars:taktWaveCars, pattern };
+  }
+
   get conveyorSpeedFactor() {
     return (this.adjustedCars > 1 || (this.adjustedCars === 1 && this.lineDistance < this.car.anchor - conveyor.left))
       ? rules.adjustmentSpeed : 1;
@@ -71,8 +113,7 @@ export class Game {
   prepareIncoming() {
     if (this.pending) return this.pending;
     const serial = this.normalCount + this.missedCars + (this.car.done || this.car.missed ? 1 : 2);
-    const tier = normalWeights.findLast(row => row.from <= serial);
-    const incoming = this.reserved[0] ?? this.makeCar(tier.weights);
+    const incoming = this.reserved[0] ?? this.makeCar(weightsForSerial(serial));
     incoming.anchor = this.car.anchor + spacing(this.car.model.id, incoming.model.id);
     this.pending = incoming;
     return incoming;
@@ -85,11 +126,11 @@ export class Game {
 
   nextNormal() {
     const old = this.car;
-    const tier = normalWeights.findLast(row => row.from <= this.normalCount + this.missedCars + 1);
+    const weights = weightsForSerial(this.normalCount + this.missedCars + 1);
     this.takt = normalTakt(this.normalCount, this.settings.minimum);
     this.nextWarning = 0;
     const reserved = this.reserved.shift();
-    this.car = this.pending ?? reserved ?? this.makeCar(tier.weights);
+    this.car = this.pending ?? reserved ?? this.makeCar(weights);
     this.car.anchor ??= conveyor.right + this.lineDistance;
     this.pending = undefined;
     if (this.adjustedCars) this.adjustedCars--;
