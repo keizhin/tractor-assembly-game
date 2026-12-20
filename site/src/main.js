@@ -1,8 +1,9 @@
-import { tools, rules, inspectorScene, defaults, minimumTaktOptions, normalizeMinimumTakt, relief, dialogue, assets } from './config.js?v=4c7ec6829a89';
-import { Game } from './game.js?v=4c7ec6829a89';
-import { toolArt, preloadArt } from './art.js?v=4c7ec6829a89';
-import { paintLine, stationWorker } from './line.js?v=4c7ec6829a89';
-import { Sound } from './audio.js?v=4c7ec6829a89';
+import { tools, rules, inspectorScene, defaults, minimumTaktOptions, normalizeMinimumTakt, relief, dialogue, assets } from './config.js?v=7548ac36792e';
+import { Game } from './game.js?v=7548ac36792e';
+import { toolArt, preloadArt, toolButton, toolIcon as icon, toolNames as names, toolStep } from './art.js?v=7548ac36792e';
+import { paintLine, stationWorker, inspectorApprovalPosition } from './line.js?v=7548ac36792e';
+import { openOvertime } from './overtime.js?v=7548ac36792e';
+import { Sound } from './audio.js?v=7548ac36792e';
 
 const localPreview = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
   ? new URLSearchParams(location.search).get('test-relief')?.replaceAll('-', '_')
@@ -21,16 +22,20 @@ const save = (key, value) => {
 };
 const savedSettings = read('settings', {});
 const settings = { ...defaults, ...savedSettings };
+settings.characterVolume = savedSettings?.characterVolume ?? settings.se;
 settings.minimum = normalizeMinimumTakt(settings.minimum);
 if (savedSettings?.minimum !== undefined && savedSettings.minimum !== settings.minimum) save('settings', settings);
 const sound = new Sound(settings);
-let game, panel, endedAt = null, previous, lastSequence, lastCutIn, feedback;
+sound.unlock(false);
+sound.music('home');
+let game, panel, endedAt = null, finalResult, previous, lastSequence, lastCutIn, feedback;
 const pointers = new Map();
 let firstPlay = !read('first-play-started', false);
 let tutorialCar, visibleToolHint;
 const toolHints = new Map();
-let inspection, pendingInspections = 0;
+let inspection, inspectorCharge, pendingInspections = 0;
 let multi = false;
+let overtimeEnabled = false, overtimeStarted = false, overtimeResult;
 let announcedCar, announcedBonus, workEffect, lastPreview, reliefImpact;
 const impactDetails = {
   rookieAssist: ['rookie', '手順を短縮'],
@@ -64,42 +69,31 @@ const lineCanvases = Object.fromEntries(['background','belt','vehicles','people'
   .map(name => [name, $('line-' + name)]));
 const nf = new Intl.NumberFormat('ja-JP');
 const multiplierFormat = new Intl.NumberFormat('ja-JP', { minimumFractionDigits:2, maximumFractionDigits:2 });
-const names = ['ハンマー', 'ラジペン', 'トルクレンチ', 'ソケット', 'プラスビット'];
 const stage = $('stage');
 
-function icon(id) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 48;
-  canvas.dataset.toolIcon = id;
-  toolArt(canvas, id);
-  return canvas;
-}
-
 for (const tool of tools) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'tool';
+  const button = toolButton(tool, true);
   button.dataset.tool = tool.id;
-  button.dataset.gesture = tool.gesture;
-  button.setAttribute('aria-label', tool.name + ' ' + (tool.gesture === 'tap' ? 'タッチ' : '上フリック'));
-  const label = document.createElement('span');
-  label.innerHTML = names[tool.id] + '<small>' + (tool.gesture === 'tap'
-    ? '<b class="gesture-symbol" aria-hidden="true">●</b> タッチ'
-    : '<b class="gesture-symbol" aria-hidden="true">↑</b> フリック') +
-    ' <kbd>' + (tool.id + 1) + '</kbd></small>';
   const hint = document.createElement('span');
   hint.className = 'tool-hint';
   hint.textContent = tool.gesture === 'tap' ? 'タップ' : '↑フリック';
   hint.hidden = true;
   hint.setAttribute('aria-hidden', 'true');
   toolHints.set(tool.id, hint);
-  button.append(icon(tool.id), label, hint);
+  button.append(hint);
   $('toolbox').append(button);
 }
 preloadArt([
   ...Object.values(assets.poses).flatMap(Object.values),
-  ...assets.tractors.flatMap(Object.values),
+  ...Object.values(assets.tractors).flatMap(Object.values),
+  ...Object.values(assets.mascots).flatMap(Object.values), ...Object.values(assets.mecha).flatMap(Object.values), assets.finalTractor, assets.finalChassis,
   ...assets.cutIns,
+  ...Object.values(assets.adjusterPoses),
+  ...Object.values(assets.veteranPoses),
+  ...Object.values(assets.rookiePoses),
+  ...Object.values(assets.supportPoses),
+  ...Object.values(assets.misterPoses),
+  ...Object.values(assets.inspectorChargePoses),
   ...Object.values(assets.inspectorPoses)
 ]);
 $('inspection-dialogue').textContent = '検査員「' + inspectorScene.line + '」';
@@ -110,6 +104,9 @@ $('over-portrait').src = assets.gameOver;
 
 function emit(key, amount) {
   syncTimeStopAudio();
+  if (key === 'shieldCharge' && !inspection && !pendingInspections) {
+    inspectorCharge = { startedAt:game.clock, x:inspectorApprovalPosition(game) };
+  }
   if (impactDetails[key]) {
     const [kind, label] = impactDetails[key];
     showReliefImpact(kind, key === 'shieldCharge' ? label + ' ＋' + amount : label);
@@ -128,14 +125,16 @@ function emit(key, amount) {
     return;
   }
   if (key === 'shieldedExit') {
+    inspectorCharge = undefined;
     pendingInspections++;
     sound.effect('heal');
     return;
   }
-  sound.effect(key === 'incomplete' ? 'miss' : key);
+  if (key === 'stopTime') sound.music('bonus', true);
+  if (key !== 'over') sound.effect(key === 'incomplete' ? 'miss' : key);
   if (/^tool[0-4]$/.test(key)) workEffect = { tool: Number(key.at(-1)), startedAt: game.clock, car: game.activeCar };
   if (key === 'resumeTime') sound.speak(dialogue.surprised, 1.11);
-  if (key === 'over') sound.speak(dialogue.ending, 1.07);
+  if (key === 'over' && !prepareResult().highScore) sound.speak(dialogue.ending, 1.07);
   if (key === 'warning' && settings.vibration && !document.hidden) navigator.vibrate?.(95);
   if (key === 'success') feedback = { line: '組立完了', until: game.clock + 390 };
   if (key === 'miss' || key === 'protectedMiss') {
@@ -151,8 +150,8 @@ function playReliefCue(kind) {
 }
 const modeNames = { 4:'NORMAL MODE', 3:'HARD MODE', 2:'HELL MODE' };
 
-function chooseMode() {
-  if (read('skip-mode-select', false)) {
+function chooseMode(force = false) {
+  if (!force && read('skip-mode-select', false)) {
     start();
     return;
   }
@@ -161,7 +160,10 @@ function chooseMode() {
     <strong>${modeNames[seconds]}</strong><span>最低タクト ${seconds}秒</span>
   </label>`).join('');
   showPanel('mode', 'モード選択', `<div class="mode-choices">${choices}</div>
-    <label class="mode-skip"><input type="checkbox" id="skip-mode-select">次回から選択をスキップ</label>`,
+    <fieldset class="overtime-choice"><legend>ドパトラオーバータイム MODE</legend>
+      <label><input type="checkbox" id="continue-overtime" ${read('continue-overtime', false) ? 'checked' : ''}> 本編クリア後に続けて遊ぶ</label>
+      <button type="button" data-action="startOvertime" class="standalone-overtime">残業ラインから遊ぶ</button>
+    </fieldset><label class="mode-skip"><input type="checkbox" id="skip-mode-select">次回から選択をスキップ</label>`,
     [['confirmMode','ゲームスタート'], ['home','ホーム']]);
   document.querySelector('input[name="start-mode"]:checked').focus();
 }
@@ -170,19 +172,55 @@ function confirmMode() {
   settings.minimum = normalizeMinimumTakt(document.querySelector('input[name="start-mode"]:checked')?.value);
   save('settings', settings);
   save('skip-mode-select', $('skip-mode-select').checked);
+  save('continue-overtime', $('continue-overtime').checked);
   start();
+}
+
+function finalAssemblyStat(parts) {
+  return '<div><dt>最終組立</dt><dd>' + parts + ' / 6　' + (parts === 6 ? '完成' : '未完成') + '</dd></div>';
+}
+
+function startOvertime() {
+  if (panel === 'mode') {
+    settings.minimum = normalizeMinimumTakt(document.querySelector('input[name="start-mode"]:checked')?.value);
+    save('settings', settings);
+  }
+  sound.unlock();
+  sound.resetRun();
+  sound.stopVoice();
+  game = null;
+  pointers.clear();
+  $('play').hidden = true;
+  closePanel();
+  openOvertime(sound, {
+    life:rules.lives,
+    takt:settings.minimum * 1000,
+    onFinish({ completed, mascotCompleted, mechaCompleted, finalParts }) {
+      showPanel('overtimeResults', 'オーバータイム成績', '<dl class="stats">' +
+        '<div><dt>残業ライン完成</dt><dd>' + nf.format(completed) + ' 台</dd></div>' +
+        '<div><dt>マスコット完成</dt><dd>' + nf.format(mascotCompleted) + ' 台</dd></div>' +
+        '<div><dt>メカ娘完成</dt><dd>' + nf.format(mechaCompleted) + ' 台</dd></div>' + finalAssemblyStat(finalParts) + '</dl>',
+        [['startOvertime','リトライ'],['selectMode','モード選択'],['home','ホーム']]);
+    }
+  });
 }
 
 function start() {
   sound.unlock();
+  sound.resetRun();
   game = new Game(settings, Math.random, emit);
+  overtimeEnabled = read('continue-overtime', false) === true;
+  overtimeStarted = false;
+  overtimeResult = undefined;
   tutorialCar = firstPlay ? game.car : undefined;
   if (firstPlay) {
     firstPlay = false;
     save('first-play-started', true);
   }
   endedAt = null;
+  finalResult = undefined;
   announcedCar = announcedBonus = inspection = null;
+  inspectorCharge = undefined;
   pendingInspections = 0;
   sound.stopVoice();
   lastSequence = lastCutIn = feedback = workEffect = lastPreview = reliefImpact = null;
@@ -195,6 +233,7 @@ function start() {
   draw();
 }
 function home() {
+  sound.stopJingles();
   game = null;
   syncTimeStopAudio();
   sound.stopVoice();
@@ -214,6 +253,9 @@ function closePanel() {
 }
 function showPanel(kind, title, content, actions) {
   panel = kind;
+  const element = $('panel');
+  element.classList.toggle('is-results', kind === 'results');
+  element.classList.remove('is-record', 'record-flash');
   $('panel-title').textContent = title;
   $('panel-content').innerHTML = content;
   $('panel-actions').replaceChildren(...actions.map(([action, label], i) => {
@@ -224,7 +266,7 @@ function showPanel(kind, title, content, actions) {
     return btn;
   }));
   $('panel').hidden = false;
-  $('panel-actions').firstElementChild.focus();
+  $('panel-actions').firstElementChild.focus({ preventScroll:kind === 'results' });
 }
 function pause() {
   if (!game || game.over || game.paused) return;
@@ -239,12 +281,17 @@ function showSettings() {
   showPanel('settings', '設定', `<div class="settings">
     <label>最低タクト <select id="minimum">${minimumTaktOptions.map(seconds => `<option value="${seconds}">${seconds}秒${seconds === defaults.minimum ? '（初期設定）' : ''}</option>`).join('')}</select></label>
     <label>モード選択をスキップ <input id="skip-start-mode" type="checkbox"></label>
+    <label>本編クリア後に残業へ進む <input id="overtime-setting" type="checkbox"></label>
     <label>BGM音量 <input id="bgm" type="range" min="0" max="100"></label>
     <label>効果音音量 <input id="se" type="range" min="0" max="100"></label>
+    <label>キャラクター音量 <input id="characterVolume" type="range" min="0" max="100"></label>
     <label>警告点滅 <input id="flash" type="checkbox"></label>
     <label>警告振動 <input id="vibration" type="checkbox"></label>
     <label>セリフ音声 <input id="voice" type="checkbox"></label>
   </div>`, [['back','戻る']]);
+  const overtimeSetting = $('overtime-setting');
+  overtimeSetting.checked = read('continue-overtime', false) === true;
+  overtimeSetting.addEventListener('change', () => save('continue-overtime', overtimeSetting.checked));
   const skipMode = $('skip-start-mode');
   skipMode.checked = read('skip-mode-select', false);
   skipMode.addEventListener('change', () => save('skip-mode-select', skipMode.checked));
@@ -256,6 +303,7 @@ function showSettings() {
     field.addEventListener('input', () => {
       settings[key] = field.type === 'checkbox' ? field.checked : Number(field.value);
       save('settings', settings);
+      if (key === 'characterVolume' && !settings.characterVolume) sound.stopVoice();
       if (key === 'voice') {
         if (settings.voice) sound.speak('セリフ音声をオンにしました。');
         else sound.stopVoice();
@@ -291,7 +339,7 @@ function guide() {
     <p>トラクターは右から左へ流れます。車両の上で光っている工具を左から順に使い、作業区画の左端までに組み立てましょう。</p>
     ${guideShot('ready','車両の上に工具の順番、画面下に工具ボタンがあります。',[[39,30,22,9],[.5,83,52,12],[53,83,35,12]])}
     <ul>
-      <li><strong>タップ</strong>　ハンマー・ラジペン・トルクレンチ</li>
+      <li><strong>タップ</strong>　スパナ・ラジペン・トルクレンチ</li>
       <li><strong>上フリック</strong>　ソケット・プラスビット</li>
     </ul>
   </section><section>
@@ -343,7 +391,7 @@ function characters() {
 const reliefHelp = {
   rookie:'現在の車両の残りコマンドを半分（端数切り上げ）進めます。その車両の入力ミスは手順を維持し、ミス回数にも加算されません。',
   support:'現在の車両を含む3台で入力ミスを無効にします。手順は保持されます。未完了で区画を出た場合はライフが減ります。',
-  line_adjuster:'現在の車両を含む3台の間、車間を保って通常の60％で搬送します。4台目から通常速度に戻ります。',
+  line_adjuster:'現在の車両を含む3台の間、車間を保って通常の60％で搬送します。4台目から通常速度に戻ります。抽選に加わるのは設定した最低タクトに達してからです。減速で延びた分は作業の残り時間に補われます。',
   veteran:'現在と次の2台を自動で完成させ、完成ごとに回復ゲージが1つ進みます。',
   mister_m:`時計が止まってから登場し、15秒間のボーナスが始まります。完成した車両は必要コマンド数×${rules.bonusPerCommand}点。ミスで手順は戻り、ボーナス中の回復用連続記録がリセットされます。終了時に組立途中の車両は、入力済みの手順とともに通常ラインに引き継ぎます。`,
   inspector:'未完了の車両が区画を出るとき、バリアを1つ使ってライフ消費を防ぎます。残り2回以下なら3回まで補充し、3回以上なら1回ずつ上限なく積み増します。'
@@ -351,7 +399,10 @@ const reliefHelp = {
 
 function reliefGuide() {
   const cards = [...relief].sort((a,b) => b.weight - a.weight).map(role => `<section class="guide-character">
-    <img src="${assets.profiles[role.art]}" alt="${role.name}のバストアップ">
+    <div class="relief-portrait" data-relief-art="${role.art}" data-rarity="${role.rarity}"${assets.profileBackdrops[role.art]
+      ? ` style="background-image:url('${assets.profileBackdrops[role.art]}')"` : ''}>
+      <img src="${assets.profiles[role.art]}" alt="${role.name}のバストアップ">
+    </div>
     <h3>${role.name} <span>レア度　${'☆'.repeat(role.rarity)}</span></h3>
     <p>${reliefHelp[role.art]}</p>
   </section>`).join('');
@@ -369,17 +420,85 @@ function scores() {
   const archive = previous.length ? '<details><summary>試作配点の記録</summary>' + ranking(previous) + '</details>' : '';
   showPanel('scores', 'ハイスコア', current + archive, [['home','ホーム']]);
 }
-function results() {
+function prepareResult() {
+  if (finalResult) return finalResult;
   const record = { score:game.score, normal:game.normalCount, bonus:game.bonusCount };
-  save('scores-final', [record, ...read('scores-final', [])].sort((a,b) => b.score - a.score).slice(0,10));
-  const stats = [['総スコア',game.score,'点'],['計画台数',game.plannedCount,'台'],['生産台数',game.productionCount,'台'],['通常製造',game.normalCount,'台'],
+  const previous = read('scores-final', []);
+  const best = previous.length ? Math.max(...previous.map(entry => entry.score)) : null;
+  const highScore = best === null || record.score > best;
+  finalResult = { record, previous, best, highScore };
+  return finalResult;
+}
+
+const rateFormat = new Intl.NumberFormat('ja-JP', { minimumFractionDigits:1, maximumFractionDigits:1 });
+const recordConfetti = Array.from({ length:24 }, (_,i) =>
+  '<i style="--x:' + ((i * 43 + 9) % 100) + '%;--fall:' + (2.8 + (i % 7) * .15) +
+  's;--delay:' + (i % 9) * .12 + 's"></i>').join('');
+
+function animateRecordScore(score) {
+  const number = $('result-score');
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const started = performance.now();
+  number.textContent = '0';
+  const tick = now => {
+    if (!number.isConnected || panel !== 'results') return;
+    const progress = Math.min(1, Math.max(0, (now - started) / 1750));
+    number.textContent = nf.format(Math.floor(score * (1 - (1 - progress) ** 3)));
+    if (progress < 1) requestAnimationFrame(tick);
+    else number.classList.add('score-landed');
+  };
+  requestAnimationFrame(tick);
+}
+
+function saveResult() {
+  const result = prepareResult();
+  if (!result.saved) {
+    save('scores-final', [result.record, ...result.previous].sort((a,b) => b.score - a.score).slice(0,10));
+    result.saved = true;
+  }
+  return result;
+}
+
+function results() {
+  if (panel === 'results') return;
+  const { record, best, highScore } = saveResult();
+  $('game-over').hidden = true;
+  $('shift-ending').hidden = true;
+  const score = nf.format(record.score);
+  const comparison = highScore
+    ? '<div><dt>更新前の最高スコア</dt><dd>' + (best === null ? '—' : nf.format(best) + ' 点') + '</dd></div>' +
+      '<div class="result-delta"><dt>前回との差</dt><dd>＋' + nf.format(record.score - (best ?? 0)) + ' 点</dd></div>'
+    : '<div><dt>最高スコア</dt><dd>' + nf.format(best) + ' 点</dd></div>';
+  const hero = '<div class="result-hero">' +
+    (highScore ? '<div class="record-confetti" aria-hidden="true">' + recordConfetti + '</div>' +
+      '<strong class="record-title">NEW RECORD!</strong>' : '') +
+    '<div class="result-score-box"><span>総スコア</span>' +
+      '<strong class="result-score" aria-label="' + score + ' 点"><span id="result-score" aria-hidden="true">' +
+      score + '</span><small aria-hidden="true"> 点</small></strong></div>' +
+    '<dl class="result-comparison">' + comparison + '</dl></div>';
+  const productionRate = '<div class="result-rate"><div><span>稼働率（計画比）</span><strong>' +
+    rateFormat.format(game.productionRate) + '%</strong></div><meter min="0" max="100" value="' +
+    Math.min(100, game.productionRate) + '" aria-label="計画台数に対する生産率"></meter></div>';
+  const stats = [['計画台数',game.plannedCount,'台'],['生産台数',game.productionCount,'台'],['通常製造',game.normalCount,'台'],
     ['ボーナス製造',game.bonusCount,'台'],['通常スコア',game.normalPoints,'点'],
     ['ボーナススコア',game.bonusPoints,'点'],['到達タクト',game.takt/1000,'秒'],['リリーフ',game.calls,'回'],['入力ミス',game.misses,'回']];
-  showPanel('results','作業結果', '<p>' + game.over + '</p><dl class="stats">' +
-    stats.map(([label,value,unit],i) => `<div class="${i ? '' : 'total'}"><dt>${label}</dt><dd>${nf.format(value)} ${unit}</dd></div>`).join('') +
-    '</dl>', [['retry','リトライ'],['home','ホーム']]);
+  showPanel('results','作業結果', '<p class="result-message">' + game.over + '</p>' + hero + productionRate + '<dl class="stats">' +
+    stats.map(([label,value,unit]) => '<div><dt>' + label + '</dt><dd>' + nf.format(value) + ' ' + unit + '</dd></div>').join('') +
+    '</dl>' + (overtimeResult ? '<h3>オーバータイム成績</h3><dl class="stats">' +
+      '<div><dt>残業ライン完成</dt><dd>' + nf.format(overtimeResult.completed) + ' 台</dd></div>' +
+      '<div><dt>マスコット完成</dt><dd>' + nf.format(overtimeResult.mascotCompleted) + ' 台</dd></div>' +
+      '<div><dt>メカ娘完成</dt><dd>' + nf.format(overtimeResult.mechaCompleted) + ' 台</dd></div>' + finalAssemblyStat(overtimeResult.finalParts) + '</dl>' : ''),
+    [['retry','リトライ'],['home','ホーム']]);
+  if (highScore) {
+    $('panel').classList.add('is-record');
+    $('panel').classList.toggle('record-flash', !!settings.flash);
+    animateRecordScore(record.score);
+    sound.stopVoice();
+    sound.music('quiet');
+    sound.jingle('highScore');
+  }
 }
-const actions = { start:chooseMode, confirmMode, retry:start, home, pause, settings:showSettings,
+const actions = { start:chooseMode, confirmMode, startOvertime, selectMode:() => chooseMode(true), retry:start, home, pause, settings:showSettings,
   playSettings() {
     if (!game || game.over) return;
     pause();
@@ -394,20 +513,20 @@ const actions = { start:chooseMode, confirmMode, retry:start, home, pause, setti
 };
 
 document.addEventListener('click', event => {
+  sound.unlock();
   const button = event.target.closest('[data-action]');
   if (button) {
-    sound.unlock();
     actions[button.dataset.action]?.();
     sound.music(musicMode());
   }
   const tool = event.target.closest('[data-tool]');
   if (tool && event.detail === 0 && !panel) {
-    sound.unlock();
     const id = Number(tool.dataset.tool);
     game?.input(id, tools[id].gesture);
   }
 });
 document.addEventListener('keydown', event => {
+  if (!event.repeat) sound.unlock();
   if (!game || game.over || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
   if (event.key === 'Escape') {
     if (panel === 'settings') actions.back();
@@ -556,10 +675,9 @@ function draw() {
       button.setAttribute('aria-current', String(Number(button.dataset.tool) === car.model.commands[stepIndex]));
     }
     $('sequence').replaceChildren(...car.model.commands.map((id, i) => {
-      const step = document.createElement('span');
-      step.className = 'step' + (i < stepIndex ? ' done' : i === stepIndex ? ' current' : '');
-      step.title = tools[id].name;
-      step.append(icon(id));
+      const step = toolStep(id);
+      if (i < stepIndex) step.classList.add('done');
+      else if (i === stepIndex) step.classList.add('current');
       return step;
     }));
   }
@@ -617,6 +735,7 @@ function draw() {
     cutin.style.setProperty('--shine', settings.flash ? String(Math.max(0, 1 - Math.abs(age - rules.cutInEntry) / 380)) : '0');
     if (lastCutIn !== game.cutIn) {
       cutin.dataset.kind = relief[kind].art;
+      cutin.classList.toggle('cutin-left', kind === 3 || ((kind === 0 || kind === 1) && game.position < .65));
       cutin.dataset.rarity = relief[kind].rarity;
       $('cutin-stars').textContent = '★'.repeat(relief[kind].rarity);
       $('portrait').src = assets.cutIns[kind];
@@ -648,7 +767,10 @@ function draw() {
   $('progress-fill').classList.toggle('bonus', !!bonus);
   $('progress-fill').style.width = progress + '%';
   drawInspection();
-  paintLine(lineCanvases, game, workEffect, inspection);
+  const support = paintLine(lineCanvases, game, workEffect, inspection, inspectorCharge);
+  const supportCaption = $('support-dialogue');
+  supportCaption.hidden = !support?.reassure;
+  if (support?.reassure) supportCaption.style.setProperty('--support-x', support.x / 10 + '%');
   for (const canvas of document.querySelectorAll('[data-tool-icon]')) toolArt(canvas, Number(canvas.dataset.toolIcon));
 }
 function resize() {
@@ -664,16 +786,18 @@ const observer = new ResizeObserver(resize);
 observer.observe(stage);
 observer.observe($('home'));
 function musicMode() {
-  if (panel === 'results') return 'results';
+  if ($('overtime-preview')) return $('overtime-preview').dataset.music || 'quiet';
+  if (panel === 'results' || panel === 'overtimeResults') return 'quiet';
   if (!game) return 'home';
   if (game.paused || game.over) return 'quiet';
-  return game.bonus ? 'bonus' : 'play';
+  if (game.bonus) return 'bonus';
+  return game.takt <= 3000 ? 'hard' : 'play';
 }
 
 function frame(now) {
   const dt = Math.max(0, now - (previous ?? now));
   previous = now;
-  if (game && panel !== 'results') {
+  if (game && panel !== 'results' && !overtimeStarted) {
     game.update(dt);
     syncTimeStopAudio();
     draw();
@@ -687,15 +811,41 @@ function frame(now) {
           $('shift-message').textContent = reached ? '君も晴れて立派なラインマン💪' : '8分間の組立、お疲れさまでした！';
           $('shift-counts').textContent = '計画 ' + nf.format(game.plannedCount) + ' 台 ／ 生産 ' + nf.format(game.productionCount) + ' 台';
           $('shift-ending').hidden = false;
+        } else if (prepareResult().highScore) {
+          results();
         } else {
+          sound.music('quiet');
+          sound.jingle('gameOver');
           $('game-over').hidden = false;
           $('over-line').textContent = npcNames.downstream + '「' + dialogue.ending + '」';
         }
       }
-      if (now - endedAt >= rules.ending) results();
+      if (now - endedAt >= rules.ending) {
+        if (overtimeEnabled && game.timeUp && game.planReached) {
+          saveResult();
+          overtimeStarted = true;
+          $('shift-ending').hidden = true;
+          $('play').hidden = true;
+          sound.stopVoice();
+          openOvertime(sound, {
+            life:game.life,
+            takt:settings.minimum * 1000,
+            onFinish(result) {
+              overtimeResult = result;
+              results();
+            }
+          });
+        } else results();
+      }
     }
   }
   sound.music(musicMode());
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+const overtimePreview = new URLSearchParams(location.search).get('test-overtime');
+if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) &&
+    ['handoff','mecha','final'].includes(overtimePreview)) {
+  openOvertime(sound, undefined, overtimePreview);
+}

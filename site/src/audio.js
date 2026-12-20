@@ -1,11 +1,12 @@
-import { assets } from './config.js?v=4c7ec6829a89';
+import { assets } from './config.js?v=7548ac36792e';
 
-const tracks = {
-  home: [55, 55, 82, 55, 65, 55, 98, 82],
-  play: [82, 82, 98, 82, 110, 82, 123, 98],
-  bonus: [42, 0, 46, 0, 42, 0, 39, 0],
-  results: [131, 165, 196, 262]
-};
+const musicLevel = .42;
+const difficultyFade = .18;
+const jingleLevels = { gameOver:1.23, highScore:1.35, overtimeStart:1 };
+const playModes = ['play', 'hard'];
+const overtimeLoops = ['overtimeGroove','overtimeMascot','overtimeMecha'];
+const overtimeLevel = .86;
+
 const cues = {
   tool0: [170, 340], tool1: [860, 1270], tool2: [460, 630],
   tool3: [115, 150, 190], tool4: [220, 290, 370], success: [523, 659, 784],
@@ -19,8 +20,13 @@ export class Sound {
     this.settings = settings;
     this.offsets = new Map();
     this.samples = new Map();
+    this.jingleChain = Promise.resolve();
+    this.jingleEpoch = 0;
   }
-  stopVoice() { window.speechSynthesis?.cancel(); }
+  stopVoice() {
+    window.speechSynthesis?.cancel();
+    this.stopOvertimeDialogue();
+  }
   silence(active) {
     if (this.silent === active) return;
     this.silent = active;
@@ -29,7 +35,7 @@ export class Sound {
   }
   speak(line, rate = 1) {
     if (this.silent) return;
-    if (!this.settings.voice || !this.settings.se || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+    if (!this.settings.voice || !this.settings.characterVolume || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
     const voice = speechSynthesis.getVoices().find(candidate => candidate.localService && candidate.lang.startsWith('ja'));
     if (!voice) return;
     this.stopVoice();
@@ -37,10 +43,10 @@ export class Sound {
     utterance.voice = voice;
     utterance.lang = 'ja-JP';
     utterance.rate = rate;
-    utterance.volume = this.settings.se / 100;
+    utterance.volume = this.settings.characterVolume / 100;
     speechSynthesis.speak(utterance);
   }
-  unlock() {
+  unlock(fromGesture = true) {
     const Audio = window.AudioContext ?? window.webkitAudioContext;
     if (!Audio) return;
     if (!this.ctx) {
@@ -48,10 +54,19 @@ export class Sound {
       this.output = this.ctx.createGain();
       this.output.gain.value = this.silent ? 0 : 1;
       this.output.connect(this.ctx.destination);
+      this.musicBus = this.ctx.createGain();
+      this.musicBus.gain.value = this.settings.bgm / 100 * musicLevel;
+      this.musicBus.connect(this.output);
+      this.overtimeBus = this.ctx.createGain();
+      this.overtimeBus.gain.value = overtimeLevel;
+      this.overtimeBus.connect(this.musicBus);
     }
-    this.ctx.resume().catch(() => {});
-    window.speechSynthesis?.getVoices();
-    for (const url of Object.values(assets.sounds)) if (url) this.sample(url);
+    if (fromGesture && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+    if (fromGesture) window.speechSynthesis?.getVoices();
+    if (!this.preloading) {
+      this.preloading = true;
+      for (const url of [...Object.values(assets.music), ...Object.values(assets.sounds)]) this.sample(url);
+    }
   }
   sample(url) {
     if (!this.samples.has(url)) {
@@ -73,15 +88,18 @@ export class Sound {
     osc.connect(env).connect(output); osc.start(time); osc.stop(time + length);
   }
   effect(key) {
-    if (!this.ctx || !this.settings.se || this.silent) return;
+    const character = /^(mascot-|mecha-|mister-challenge$)/.test(key);
+    const level = character ? 'characterVolume' : 'se';
+    if (!this.ctx || !this.settings[level] || this.silent) return;
     const url = assets.sounds[key];
     if (url) {
       this.sample(url).then(buffer => {
-        if (!buffer || !this.settings.se || this.silent) return;
+        if (!buffer || !this.settings[level] || this.silent) return;
         const source = this.ctx.createBufferSource();
         const volume = this.ctx.createGain();
-        volume.gain.value = this.settings.se / 100 * .60;
+        volume.gain.value = this.settings[level] / 100 * .60;
         source.buffer = buffer;
+        if (character) this.duckOvertime(buffer.duration);
         source.connect(volume).connect(this.output);
         source.start();
       });
@@ -93,51 +111,156 @@ export class Sound {
         key.startsWith('tool') ? 'square' : 'triangle');
     });
   }
-  music(mode) {
-    if (!this.ctx) return;
-    if (mode !== this.mode) {
-      if (this.track) {
-        const { source, startAt, offset, duration } = this.track;
-        if (source.loop) this.offsets.set(this.mode, (offset + this.ctx.currentTime - startAt) % duration);
-        source.stop();
-        this.track = null;
-      }
-      this.bus?.disconnect();
-      const bus = this.ctx.createGain();
-      this.bus = bus;
-      bus.connect(this.output);
-      this.beat = 0;
-      this.at = this.ctx.currentTime;
-      this.mode = mode;
-      this.musicLoading = Boolean(assets.music[mode]);
-      if (this.musicLoading) {
-        this.sample(assets.music[mode]).then(buffer => {
-          if (this.bus !== bus) return;
-          this.musicLoading = false;
-          if (!buffer) return;
-          const source = this.ctx.createBufferSource();
-          source.buffer = buffer;
-          source.loop = mode !== 'results';
-          const offset = source.loop ? (this.offsets.get(mode) ?? 0) % buffer.duration : 0;
-          const startAt = this.ctx.currentTime;
-          source.connect(bus);
-          source.start(startAt, offset);
-          this.track = { source, startAt, offset, duration:buffer.duration };
-        });
-      }
-    }
-    const volume = this.settings.bgm / 100;
-    if (this.track || this.musicLoading) { this.bus.gain.value = volume * .56; return; }
-    this.bus.gain.value = volume;
-    if (!tracks[mode] || this.ctx.currentTime < this.at) return;
-    if (mode === 'results' && this.beat >= tracks.results.length) return;
-    const hz = tracks[mode][this.beat % tracks[mode].length];
+  playOvertimeDialogue(key) {
+    if (!this.ctx || !this.settings.voice || !this.settings.characterVolume || this.silent) return;
+    const request = {};
+    this.dialogueRequest = request;
+    this.sample(assets.sounds[key]).then(buffer => {
+      if (this.dialogueRequest !== request || !buffer || this.silent ||
+          !this.settings.voice || !this.settings.characterVolume) return;
+      const source = this.ctx.createBufferSource();
+      const volume = this.ctx.createGain();
+      volume.gain.value = this.settings.characterVolume / 100 * .48;
+      source.buffer = buffer;
+      source.connect(volume).connect(this.output);
+      this.dialogueSource = source;
+      source.onended = () => {
+        if (this.dialogueSource !== source) return;
+        this.dialogueSource = undefined;
+        this.dialogueRequest = undefined;
+      };
+      this.duckOvertime(buffer.duration);
+      source.start();
+    });
+  }
+  stopOvertimeDialogue() {
+    this.dialogueRequest = undefined;
+    const source = this.dialogueSource;
+    if (!source) return;
+    this.dialogueSource = undefined;
+    source.stop();
     const now = this.ctx.currentTime;
-    this.tone(hz, now, .22, .13, mode === 'play' ? 'sawtooth' : 'triangle', this.bus);
-    if (mode === 'bonus') this.tone(1500, now, .03, .04, 'square', this.bus);
-    if (mode === 'play' && this.beat % 2 === 0) this.tone(46, now, .14, .1, 'sine', this.bus);
-    if (mode === 'home' && this.beat % 4 === 0) this.tone(440, now, .07, .035, 'square', this.bus);
-    this.beat++;
-    this.at = now + (mode === 'play' ? .17 : mode === 'bonus' ? .25 : .3);
+    const gain = this.overtimeBus.gain;
+    gain.cancelScheduledValues(now);
+    gain.setTargetAtTime(overtimeLevel, now, .09);
+  }
+  duckOvertime(duration) {
+    if (!this.overtimeBus) return;
+    const gain = this.overtimeBus.gain;
+    const now = this.ctx.currentTime;
+    gain.cancelScheduledValues(now);
+    gain.setTargetAtTime(overtimeLevel * .45, now, .018);
+    gain.setTargetAtTime(overtimeLevel, now + duration, .09);
+  }
+  pauseOvertime(paused) {
+    if (!this.ctx) return;
+    const operation = paused ? this.ctx.suspend() : this.ctx.resume();
+    operation.catch(() => {});
+  }
+  resetRun() {
+    this.stopJingles();
+    this.music('quiet');
+    for (const mode of [...playModes, ...overtimeLoops, 'bonus']) this.offsets.delete(mode);
+  }
+  stopJingles() {
+    this.jingleEpoch++;
+    this.jingleChain = Promise.resolve();
+    this.jingleSource?.stop();
+    this.jingleSource = null;
+  }
+  jingle(mode) {
+    if (!this.ctx) return;
+    const epoch = this.jingleEpoch;
+    this.jingleChain = this.jingleChain.then(async () => {
+      if (epoch !== this.jingleEpoch) return;
+      const buffer = await this.sample(assets.music[mode]);
+      if (!buffer || epoch !== this.jingleEpoch) return;
+      await new Promise(resolve => {
+        const source = this.ctx.createBufferSource();
+        source.buffer = buffer;
+        const gain = this.ctx.createGain();
+        gain.gain.value = jingleLevels[mode];
+        source.connect(gain).connect(mode === 'overtimeStart' ? this.overtimeBus : this.musicBus);
+        this.jingleSource = source;
+        source.onended = () => {
+          source.disconnect();
+          gain.disconnect();
+          if (this.jingleSource === source) this.jingleSource = null;
+          resolve();
+        };
+        source.start();
+      });
+    });
+  }
+  stopTrack(fade = 0) {
+    const now = this.ctx.currentTime;
+    if (this.fadingTrack) {
+      this.fadingTrack.source.stop(now);
+      this.fadingTrack = null;
+    }
+    if (!this.track) return;
+    const track = this.track;
+    this.track = null;
+    const { source, gain, mode, offset, startAt, duration } = track;
+    this.offsets.set(mode, (offset + Math.max(0, now - startAt)) % duration);
+    if (fade) {
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(gain.gain.value, now);
+      gain.gain.linearRampToValueAtTime(0, now + fade);
+      this.fadingTrack = track;
+    }
+    source.stop(now + fade);
+  }
+  music(mode, restart = false) {
+    if (!this.ctx) return;
+    const volume = this.settings.bgm / 100 * musicLevel;
+    if (volume !== this.musicVolume) {
+      this.musicVolume = volume;
+      this.musicBus.gain.setTargetAtTime(volume, this.ctx.currentTime, .015);
+    }
+    if (!restart && mode === this.musicRequest?.mode) return;
+    if (restart) {
+      if (this.track?.mode === mode) this.stopTrack();
+      this.offsets.delete(mode);
+    }
+    const request = { mode };
+    this.musicRequest = request;
+    const url = assets.music[mode];
+    if (!url) {
+      this.stopTrack();
+      return;
+    }
+    // Keep the outgoing loop while decoding to avoid an artificial loading gap.
+    this.sample(url).then(buffer => {
+      if (this.musicRequest !== request) return;
+      if (!buffer) {
+        this.stopTrack();
+        return;
+      }
+      // Leaving for a pending mode and coming back before decoding preserves the loop.
+      if (this.track?.mode === mode) return;
+      const overlap = playModes.includes(mode) && playModes.includes(this.track?.mode);
+      const overtime = overtimeLoops.includes(mode);
+      const fade = overlap ? difficultyFade : overtime && overtimeLoops.includes(this.track?.mode) ? .12 : 0;
+      this.stopTrack(fade);
+      const startAt = this.ctx.currentTime;
+      const gain = this.ctx.createGain();
+      const source = this.ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      const duration = buffer.duration;
+      const offset = (this.offsets.get(mode) ?? 0) % duration;
+      gain.gain.setValueAtTime(0, startAt);
+      gain.gain.linearRampToValueAtTime(1, startAt + (fade || .014));
+      source.connect(gain).connect(overtime ? this.overtimeBus : this.musicBus);
+      const track = { source, gain, mode, startAt, offset, duration };
+      source.onended = () => {
+        source.disconnect();
+        gain.disconnect();
+        if (this.fadingTrack === track) this.fadingTrack = null;
+      };
+      this.track = track;
+      source.start(startAt, offset);
+    });
   }
 }

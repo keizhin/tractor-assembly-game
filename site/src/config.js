@@ -1,4 +1,4 @@
-import vehicles from './vehicles-data.js?v=4c7ec6829a89';
+import vehicles from './vehicles-data.js?v=7548ac36792e';
 
 export const { tools, tractors, normalWeights, bonusWeights } = vehicles;
 export const rules = {
@@ -19,7 +19,7 @@ export const relief = [
   { name: 'ライン調整係', art: 'line_adjuster', weight: 14, rarity: 3, line: 'ライン、少し落とすよ。次の二台まで、落ち着いて仕上げよう' },
   { name: '検査員', art: 'inspector', weight: 10, rarity: 4, line: 'ここは私が確認します。落ち着いて、次の一台もいきましょう' }
 ];
-export const defaults = { minimum: 4, bgm: 45, se: 65, flash: true, vibration: true, voice: false };
+export const defaults = { minimum: 4, bgm: 45, se: 65, characterVolume: 65, flash: true, vibration: true, voice: false };
 
 export const minimumTaktOptions = [4, 3, 2];
 
@@ -41,39 +41,89 @@ export const dialogue = {
   ending: 'おい！ ライフを全部使い切っただろ！ 今日はここまでだ！'
 };
 
-const art = name => './src/assets/art/' + name + '.png?v=4c7ec6829a89';
-const audio = name => './src/assets/audio/' + name + '.wav?v=4c7ec6829a89';
+const art = name => './src/assets/art/' + name + '.png?v=7548ac36792e';
+const audio = name => './src/assets/audio/' + name + '.wav?v=7548ac36792e';
+const jingle = name => './src/assets/audio/bgm/' + name + '.mp3?v=7548ac36792e';
 const characters = { player:'player', upstream:'maeda', downstream:'goto' };
-const tracks = ['home', 'play', 'bonus', 'results'];
+const tracks = {
+  home: 'home_good-morning-factory_loop',
+  play: 'play_mix-production_loop',
+  hard: 'hard_tact-time-crisis_loop',
+  bonus: 'bonus_time-override_loop'
+};
 const cues = ['tool0', 'tool1', 'tool2', 'tool3', 'tool4', 'success', 'miss',
   'warning', 'heal', 'stopTime', 'resumeTime', 'over', ...relief.map(role => 'relief-' + role.art)];
+const mascotNames = ['koron','narrow','mr'];
+
 export const assets = {
-  tractors: Array.from({ length: 7 }, (_, i) => ({
-    open: art('tractors/tractor-' + (i + 1) + '-open'),
-    closed: art('tractors/tractor-' + (i + 1) + '-closed')
-  })),
+  tractors: Object.fromEntries(tractors.map(({id}) => [id, {
+    open: art('tractors/tractor-' + id + '-open'),
+    closed: art('tractors/tractor-' + id + '-closed')
+  }])),
   poses: {
-    player: Object.fromEntries(['rear0','rear1','rearHammer','rearPliers','rearSocket','rearPhillips','hammer','pliers','torque','socket','phillips','sad','walk0','walkPassing0','walk1','walkPassing1']
+    player: Object.fromEntries(['rearSpannerReady','rear1','rearSpanner','rearPliers','rearSocket','rearPhillips','spanner','pliers','torque','socket','phillips','sad','walk0','walkPassing0','walk1','walkPassing1']
       .map(pose => [pose, art('characters/player/' + (pose === 'rearPhillips' ? 'rearPhillips-pen-impact' : pose))])),
     upstream: Object.fromEntries(['rear0','rear1','crouch','retreat','surprised','walk0','walkPassing0','walk1','walkPassing1','work']
       .map(pose => [pose, art('characters/maeda/' + pose)])),
-    downstream: Object.fromEntries(['angry','surprised','walk0','walkPassing0','walk1','walkPassing1','work','inspect']
+    downstream: Object.fromEntries(['angry','surprised','inspection-cheek','inspection-watch','walk0','walkPassing0','walk1','walkPassing1','work','inspect']
       .map(pose => [pose, art('characters/goto/' + (pose === 'inspect' ? 'inspect-tablet' : pose))]))
   },
+  misterPoses: Object.fromEntries(['ready','step','watch','point','walk0','walk1']
+    .map(pose => [pose, art('characters/mister_m/' + pose)])),
+  supportPoses: Object.fromEntries(['walk0','walk1','point','reassure','watch','nod']
+    .map(pose => [pose, art('characters/support/' + pose)])),
+  rookiePoses: Object.fromEntries(['run0','run1','work','bow','watch','exit']
+    .map(pose => [pose, art('characters/rookie/' + pose)])),
+  mecha: Object.fromEntries(['slugger','narrow','mr'].map(name => [name, {
+    ready:art('mecha/' + name + '-ready'), complete:art('mecha/' + name + '-complete')
+  }])),
+  finalTractor: art('overtime/x-tractor'),
+  finalChassis: art('overtime/x-tractor-chassis'),
+  mascots: Object.fromEntries(mascotNames.map(name => [name, {
+    open:art('mascots/' + name + '-open'), closed:art('mascots/' + name + '-closed')
+  }])),
+  veteranPoses: Object.fromEntries(['walk0','walk1','work','ready','shoulder','exit0','exit1']
+    .map(pose => [pose, art('characters/veteran/' + pose)])),
+  adjusterPoses: Object.fromEntries(['walk0','walk1','point','lever','watch','nod']
+    .map(pose => [pose, art('characters/line_adjuster/' + pose)])),
+  inspectorChargePoses: Object.fromEntries(['walk0','walk1','review','stamp','nod','wave0','wave1']
+    .map(pose => [pose, art('characters/inspector/charge-' + pose)])),
   inspectorPoses: Object.fromEntries(['walk0','walk1','slap','talk','kiss']
     .map(pose => [pose, art('characters/inspector/' + pose)])),
   people: Object.fromEntries(Object.entries(characters).map(([role, name]) => [role, art('characters/' + name + '/standing')])),
-  tools: ['hammer','pliers','torque-wrench','impact-socket','pen-impact-phillips'].map(name => art('tools/' + name)),
+  tools: ['spanner','pliers','torque-wrench','impact-socket','pen-impact-phillips'].map(name => art('tools/' + name)),
   cutIns: relief.map(role => art('relief-cutins/' + role.art)),
   guide: Object.fromEntries(['ready','complete','occupied','ending'].map(name => [name, art('guide/current/' + name)])),
   profiles: Object.fromEntries([
     ...Object.entries(characters).map(([role, name]) => [role, art('portraits/' + name)]),
     ...relief.map(role => [role.art, art('portraits/relief/' + role.art)])
   ]),
+  profileBackdrops: Object.fromEntries(['rookie','support','line_adjuster','veteran','inspector','mister_m']
+    .map(role => [role, art('portraits/relief/backgrounds/' + role)])),
   gameOver: art('scenes/game-over-goto'),
   home: art('home/factory-background'), homeTitle: art('home/title-logo'), homeNickname: art('home/kyotora-logo'),
   background: art('factory/overview'), lineBackground: art('factory/assembly-line'), lineWalls: art('factory/walls-and-ceiling'),
+  overtimeBackground: art('factory/overtime-party'),
   belt: '', speed: '', warning: '', recovery: '',
-  music: Object.fromEntries(tracks.map(name => [name, audio('bgm/' + name)])),
-  sounds: Object.fromEntries(cues.map(name => [name, audio('effects/' + name)]))
+  music: {
+    ...Object.fromEntries(Object.entries(tracks).map(([mode, name]) => [mode, audio('bgm/' + name)])),
+    gameOver: jingle('GameOver'), highScore: jingle('NewRecord'),
+    overtimeStart:audio('bgm/overtime/01-overtime-start'),
+    overtimeGroove:audio('bgm/overtime/02-overtime-groove_loop'),
+    overtimeMascot:audio('bgm/overtime/03-mascot-parade_loop'),
+    overtimeMecha:audio('bgm/overtime/04-mecha-girls_loop')
+  },
+  sounds: Object.fromEntries([
+    ...cues.map(name => [name, audio('effects/' + name)]),
+    ['mecha-slugger-entry', audio('mecha/slugger-entry')],
+    ['mecha-slugger-done', audio('mecha/slugger-done')],
+    ['mecha-narrow-entry', audio('mecha/narrow-entry')],
+    ['mecha-narrow-done', audio('mecha/narrow-done')],
+    ['mecha-mr-entry', audio('mecha/mr-entry')],
+    ['mecha-mr-done', audio('mecha/mr-done')],
+    ...['maeda-ready','goto-ready','maeda-lamp','goto-lamp'].map(key => [key, audio('overtime/' + key)]),
+    ['mister-challenge', audio('overtime/mister-challenge')],
+    ...mascotNames.flatMap(name => ['entry','done'].map(phase =>
+      ['mascot-' + name + '-' + phase, audio('mascot/' + name + '-' + phase)]))
+  ])
 };

@@ -1,5 +1,5 @@
-import { conveyor, crossing, bodyEdges, spacing } from './conveyor.js?v=4c7ec6829a89';
-import { rules, minimumTaktOptions, normalizeMinimumTakt, tractors, tools, relief, normalWeights, bonusWeights } from './config.js?v=4c7ec6829a89';
+import { conveyor, crossing, bodyEdges, spacing } from './conveyor.js?v=7548ac36792e';
+import { rules, minimumTaktOptions, normalizeMinimumTakt, tractors, tools, relief, normalWeights, bonusWeights } from './config.js?v=7548ac36792e';
 
 export function weighted(weights, random) {
   let pick = random() * weights.reduce((sum, weight) => sum + weight, 0);
@@ -61,6 +61,7 @@ export class Game {
     this.misses = this.streak = this.normalCount = this.bonusCount = this.missedCars = 0;
     this.normalPoints = this.bonusPoints = this.calls = this.callStreak = 0;
     this.support = this.veteran = this.adjustedCars = this.clock = this.reactionUntil = this.downstreamAngryUntil = 0;
+    this.adjustmentTime = 0;
     this.reserved = [];
     this.lineDistance = 0;
     this.previousCar = { model:tractors[0], done:true, closedAt:-rules.bonnet };
@@ -68,8 +69,9 @@ export class Game {
   }
 
   get plannedCount() { return productionPlans.get(normalizeMinimumTakt(this.settings.minimum)); }
+  get productionRate() { return this.productionCount / this.plannedCount * 100; }
   get productionCount() { return this.normalCount + this.bonusCount; }
-  get remainingTime() { return Math.max(0, rules.shiftTime - this.clock); }
+  get remainingTime() { return Math.max(0, rules.shiftTime - (this.clock - this.adjustmentTime)); }
   get planReached() { return this.productionCount >= this.plannedCount; }
   get score() { return this.normalPoints + this.bonusPoints; }
   get normalTravel() { return this.lineDistance - this.car.anchor + conveyor.right; }
@@ -134,11 +136,16 @@ export class Game {
     this.car.anchor ??= conveyor.right + this.lineDistance;
     this.pending = undefined;
     if (this.adjustedCars) this.adjustedCars--;
+    if (this.support) {
+      this.supportScene.car = this.car;
+      this.supportScene.blockedAt = undefined;
+    }
     if (old) this.previousCar = old;
     else this.previousCar.anchor = this.car.anchor - spacing(this.previousCar.model.id, this.car.model.id);
     this.car.delayed = this.random() < rules.delayChance;
     if (this.veteran) {
       this.veteran--;
+      this.veteranScene.second = this.car;
       this.advance(this.car.model.commands.length, true);
       this.recover(true);
       this.emit('veteranComplete');
@@ -167,16 +174,23 @@ export class Game {
     const entry = exited ? this.entryDistance : exit;
     const spawn = this.pending ? Infinity : this.spawnDistance;
     const mark = Math.min(entry, spawn);
-    const speed = crossing / this.takt * this.conveyorSpeedFactor;
+    const speedFactor = this.conveyorSpeedFactor;
+    ms = Math.min(ms, this.remainingTime / speedFactor);
+    const speed = crossing / this.takt * speedFactor;
     const until = Math.max(0, (mark - this.lineDistance) / speed);
     const reached = ms >= until - 1e-7;
     const span = reached ? Math.min(ms, until) : ms;
     this.clock += span;
+    // Charge only the time this distance would take at normal conveyor speed.
+    this.adjustmentTime += span * (1 - speedFactor);
     this.lineDistance = reached ? mark : this.lineDistance + span * speed;
     if (reached && mark === spawn) this.prepareIncoming();
     if (reached && mark === entry) {
+      if (!exited && this.adjustedCars === 1) this.adjustmentScene.restoredAt = this.clock;
+      if (!exited && this.support === 1) this.supportScene.finishedAt = this.clock;
       if (!exited && !this.car.done) {
         this.car.missed = true;
+        if (this.rookieScene?.car === this.car) this.rookieScene.missedAt = this.clock;
         this.missedCars++;
         this.streak = 0;
         if (this.shields > 0) {
@@ -202,11 +216,10 @@ export class Game {
 
   update(ms) {
     if (this.paused || this.over) return;
-    ms = Math.min(ms, this.remainingTime);
-    while (ms > 0 && !this.over) {
+    while (ms > 0 && this.remainingTime >= 1e-7 && !this.over) {
       if (this.bonus) {
         const phase = this.bonus;
-        const span = Math.min(ms, phase.left, phase.car.done ? phase.switchIn : Infinity);
+        const span = Math.min(ms, this.remainingTime, phase.left, phase.car.done ? phase.switchIn : Infinity);
         this.clock += span;
         ms -= span;
         phase.left -= span;
@@ -214,6 +227,7 @@ export class Game {
         if (phase.left === 0) {
           if (!phase.car.done) this.reserveBonusCar(phase.car);
           this.bonus = null;
+          this.misterScene.resumedAt = this.clock;
           this.reactionUntil = this.clock + rules.reaction;
           this.emit('resumeTime');
         } else if (phase.car.done && phase.switchIn === 0) {
@@ -225,7 +239,7 @@ export class Game {
       }
     }
     if (!this.over && this.remainingTime < 1e-7) {
-      this.clock = rules.shiftTime;
+      this.clock = rules.shiftTime + this.adjustmentTime;
       this.timeUp = true;
       this.over = this.planReached ? '計画台数到達！！ 君も晴れて立派なラインマン💪' : '8分間の作業が終了しました';
       this.emit('shiftComplete');
@@ -241,6 +255,7 @@ export class Game {
       return;
     }
     if (!this.bonus && this.support) {
+      this.supportScene.blockedAt = this.clock;
       this.emit('supportBlock');
       return;
     }
@@ -297,7 +312,9 @@ export class Game {
 
   call(previewKind) {
     if (!this.canCall) return;
-    const kind = previewKind ?? weighted(relief.map(person => person.weight), this.random);
+    const minimum = normalizeMinimumTakt(this.settings.minimum) * 1000;
+    const kind = previewKind ?? weighted(relief.map(person =>
+      person.art === 'line_adjuster' && this.takt !== minimum ? 0 : person.weight), this.random);
     this.life--;
     this.calls++;
     this.callStreak++;
@@ -306,24 +323,33 @@ export class Game {
     this.cutIn = { kind, startedAt, until:startedAt + rules.cutIn };
     this.emit('relief');
     if (kind === 0) {
+      this.rookieScene = { car:this.car, startedAt };
       this.car.rookieProtected = true;
       this.advance(Math.ceil((this.car.model.commands.length - this.car.step) / 2), true);
       this.emit('rookieAssist');
     }
-    if (kind === 1) this.support = 3;
+    if (kind === 1) {
+      this.support = 3;
+      this.supportScene = { car:this.car, startedAt };
+    }
     if (kind === 2) {
       this.veteran = 1;
+      this.veteranScene = { first:this.car };
       this.advance(this.car.model.commands.length, true);
       this.recover(true);
       this.emit('veteranComplete');
     }
-    if (kind === 4) this.adjustedCars = rules.adjustmentCars;
+    if (kind === 4) {
+      this.adjustedCars = rules.adjustmentCars;
+      this.adjustmentScene = { startedAt };
+    }
     if (kind === 5) {
       const previousShields = this.shields;
       this.shields = Math.max(3, this.shields + 1);
       this.emit('shieldCharge', this.shields - previousShields);
     }
     if (kind === 3) {
+      this.misterScene = { startedAt:this.clock };
       this.bonus = { left: rules.bonusTime, streak: 0, car: this.makeCar(bonusWeights), arrivedAt: this.clock };
       this.emit('stopTime');
     }

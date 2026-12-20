@@ -1,12 +1,13 @@
-import { assets, rules, inspectorScene } from './config.js?v=4c7ec6829a89';
-import { image, rect, circle, polygon, tractor, person } from './art.js?v=4c7ec6829a89';
+import { assets, rules, inspectorScene } from './config.js?v=7548ac36792e';
+import { image, rect, circle, polygon, tractor, person } from './art.js?v=7548ac36792e';
 
-import { conveyor as line, bodyEdges } from './conveyor.js?v=4c7ec6829a89';
+import { conveyor as line, bodyEdges, crossing, tractorGroundY } from './conveyor.js?v=7548ac36792e';
 
 const { width, height, left, right, beltY, spriteScale } = line;
 const walkingFrames = ['walk0','walkPassing0','walk1','walkPassing1'];
 const stride = 26;
-const playerToolPoses = ['rearHammer', 'rearPliers', 'rear1', 'rearSocket', 'rearPhillips'];
+export const playerWorkOffset = 30;
+export const playerToolPoses = ['rearSpanner', 'rearPliers', 'rear1', 'rearSocket', 'rearPhillips'];
 const mix = (from, to, p) => from + (to - from) * p;
 const clamp = value => Math.max(0, Math.min(1, value));
 const smooth = value => { const t = clamp(value); return t * t * (3 - 2 * t); };
@@ -99,15 +100,15 @@ function lineCar(ctx, id, x, closed, ghost = false) {
   if (x < -185 || x > width + 185) return;
   ctx.save();
   if (ghost) ctx.globalAlpha *= .26;
-  tractor(ctx, id, x, beltY + 11, spriteScale, closed);
+  tractor(ctx, id, x, tractorGroundY, spriteScale, closed);
   ctx.restore();
 }
 
-const workerGroundY = 345;
-const workerHeightCm = { player:170, upstream:165, downstream:180, inspector:165 };
+export const workerGroundY = 345;
+const workerHeightCm = { player:171, upstream:165, downstream:180, inspector:165, adjuster:168, veteran:188, rookie:168, support:174, mister:178 };
 const playerScale = 1.50;
 
-function workerScale(key) {
+export function workerScale(key) {
   return playerScale * workerHeightCm[key] / workerHeightCm.player;
 }
 
@@ -116,7 +117,7 @@ function worker(ctx, key, x, pose) {
 }
 
 export function playerAtWork(game, ownX) {
-  const offset = 30;
+  const offset = playerWorkOffset;
   const readyX = right - offset;
   if (game.bonus) return { x:485, pose:'' };
   const finished = game.car.done ? game.car : game.previousCar;
@@ -186,7 +187,304 @@ function paintInspection(ctx, effects, actor, scene, flash) {
   }
 }
 
-export function paintLine(canvases, game, feedback, inspection) {
+const adjusterStation = { x:945, ground:287, operateX:893, entranceX:1038 };
+const adjusterTiming = { arrive:530, point:800, operate:1080, reset:280, nod:540, leave:1430 };
+
+function paintAdjustmentStation(ctx, game, time) {
+  const { x, ground, operateX, entranceX } = adjusterStation;
+  const { arrive, point, operate, reset, nod, leave } = adjusterTiming;
+  const scene = game.adjustmentScene;
+  const adjusted = game.conveyorSpeedFactor !== 1;
+  let actorX = operateX;
+  let pose;
+  if (scene && !game.over) {
+    const age = time - scene.startedAt;
+    if (scene.restoredAt === undefined) {
+      if (age < arrive) {
+        actorX = mix(entranceX, operateX, smooth(age / arrive));
+        pose = 'walk' + Math.floor(age / 100) % 2;
+      } else {
+        pose = age < point ? 'point' : age < operate ? 'lever' : 'watch';
+      }
+    } else {
+      const recoveryAge = time - scene.restoredAt;
+      if (recoveryAge < reset) pose = 'lever';
+      else if (recoveryAge < nod) pose = 'nod';
+      else if (recoveryAge < leave) {
+        actorX = mix(operateX, entranceX, smooth((recoveryAge - nod) / (leave - nod)));
+        pose = 'walk' + Math.floor((recoveryAge - nod) / 105) % 2;
+      }
+    }
+  }
+  if (pose) {
+    const frameSize = 129 * workerScale('adjuster') * .84;
+    ctx.save();
+    const poseOffset = pose === 'point' ? -18 : pose === 'lever' ? 19 : 0;
+    ctx.fillStyle = '#29394438';
+    ctx.beginPath();
+    ctx.ellipse(actorX, ground, pose.startsWith('walk') ? 25 : 14, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.translate(actorX + poseOffset, ground);
+    if (pose.startsWith('walk') && scene.restoredAt === undefined) ctx.scale(-1, 1);
+    image(ctx, assets.adjusterPoses[pose], -frameSize / 2, -frameSize * (755 / 768), frameSize, frameSize);
+    ctx.restore();
+  }
+
+  polygon(ctx, '#293944', [[x-3,ground-51],[x+30,ground-51],[x+37,ground-41],[x+37,ground],[x-8,ground],[x-8,ground-39]]);
+  rect(ctx, '#506570', x-5, ground-39, 33, 36);
+  rect(ctx, '#344853', x-1, ground-32, 25, 18);
+  rect(ctx, '#708590', x+17, ground-28, 4, 8);
+  polygon(ctx, '#879aa4', [[x-3,ground-51],[x+30,ground-51],[x+36,ground-40],[x-8,ground-40]]);
+  rect(ctx, '#1c2a31', x-1, ground-47, 15, 5);
+
+  const leverX = adjusted ? x-10 : x+5;
+  polygon(ctx, '#23323a', [[x+4,ground-45],[x+8,ground-45],[leverX+2,ground-67],[leverX-2,ground-67]]);
+  circle(ctx, '#17252b', leverX, ground-68, 5);
+  rect(ctx, '#263740', x+21, ground-56, 13, 6);
+  const lamp = adjusted ? '#ffc452' : '#60d6a0';
+  rect(ctx, lamp, x+23, ground-68, 9, 12);
+  circle(ctx, lamp, x+27.5, ground-68, 4.5);
+  rect(ctx, adjusted ? '#ffeeab' : '#b3f8d3', x+24, ground-68, 2, 9);
+}
+
+function paintVeteran(people, background, game, time) {
+  const scene = game.veteranScene;
+  if (!scene || game.over) return;
+  const car = scene.second ?? scene.first;
+  const age = time - car.closedAt;
+  const workX = car.anchor - game.lineDistance - 66;
+  const waitingX = right - 66;
+  const approach = 130;
+  const tightened = rules.bonnet + 110;
+  const shoulder = 460;
+  const walkPose = elapsed => 'walk' + Math.floor(elapsed / 92) % 2;
+  let x = workX;
+  let pose = 'work';
+  let mirrored = false;
+  let rearProgress = 0;
+
+  if (!scene.second && age < approach) {
+    x += 68 * (1 - smooth(age / approach));
+    pose = walkPose(age);
+  } else if (!scene.second && age >= tightened) {
+    const elapsed = age - tightened;
+    const travelTime = 580;
+    x = mix(workX, waitingX, smooth(elapsed / travelTime));
+    pose = elapsed < travelTime ? walkPose(elapsed) : 'ready';
+    mirrored = pose !== 'ready';
+  } else if (scene.second && age >= tightened) {
+    const elapsed = age - tightened;
+    const departure = Math.max(0, elapsed - shoulder);
+    const aroundNose = 550;
+    const crossToRear = 420;
+    const noseClearance = 76;
+    const noseX = car.anchor - game.lineDistance + bodyEdges(car.model.id).front;
+    const turnX = noseX - noseClearance;
+    const alongRear = Math.max(0, departure - aroundNose - crossToRear);
+    x = departure < aroundNose
+      ? mix(workX, turnX, smooth(departure / aroundNose))
+      : turnX + alongRear * .45;
+    if (x > width + 76) return;
+    pose = departure > 0 ? 'exit' + Math.floor(departure / 115) % 2 : 'shoulder';
+    rearProgress = smooth((departure - aroundNose) / crossToRear);
+    mirrored = departure > 0 && rearProgress < 1;
+  }
+
+  const frameSize = 129 * workerScale('veteran') * mix(1, .84, rearProgress);
+  const ctx = rearProgress === 1 ? background : people;
+  ctx.save();
+  ctx.translate(x, mix(workerGroundY, 278, rearProgress));
+  if (mirrored) ctx.scale(-1, 1);
+  image(ctx, assets.veteranPoses[pose], -frameSize / 2, -frameSize * (755 / 768), frameSize, frameSize);
+  ctx.restore();
+}
+
+function paintRookie(people, game, time) {
+  const scene = game.rookieScene;
+  if (!scene || game.over) return;
+  const { car, startedAt, missedAt } = scene;
+  const age = time - startedAt;
+  const carX = car.anchor - game.lineDistance;
+  const arrive = 230;
+  const assisted = 700;
+  const steppedBack = 1100;
+  const endAt = car.done ? car.closedAt : missedAt;
+  const departing = endAt !== undefined && age >= steppedBack;
+  let x = carX + 13;
+  let pose = 'work';
+
+  if (age < arrive) {
+    x += 100 * (1 - smooth(age / arrive));
+    pose = 'run' + Math.floor(age / 85) % 2;
+  } else if (age >= assisted) {
+    const step = smooth((age - assisted) / (steppedBack - assisted));
+    const watchX = Math.min(width - 36, carX + bodyEdges(car.model.id).rear + 43);
+    x = mix(x, watchX, step);
+    pose = step < 1 ? 'bow' : 'watch';
+  }
+  if (departing) {
+    const elapsed = time - Math.max(endAt, startedAt + steppedBack);
+    x += elapsed * .39;
+    if (x > width + 64) return;
+    pose = 'exit';
+  }
+
+  const frameSize = 129 * workerScale('rookie');
+  const footfall = departing ? 2 * Math.abs(Math.sin((time - endAt) / 120)) : 0;
+  image(people, assets.rookiePoses[pose], x - frameSize / 2,
+    workerGroundY - frameSize * (755 / 768) - footfall, frameSize, frameSize);
+}
+
+// The rear aisle lets the support worker stay at one station across vehicle changes.
+const supportStation = { x:stations.upstream.from + 28, ground:288, pace:.32 };
+
+export function supportActor(game, time) {
+  const scene = game.supportScene;
+  if (!scene || game.over || game.bonus) return;
+  const { car, startedAt, blockedAt, finishedAt } = scene;
+  const { x:stationX, pace } = supportStation;
+  const entranceX = width + 64;
+  const age = time - startedAt;
+  const x = Math.max(stationX, entranceX - age * pace);
+  const walk = elapsed => 'walk' + Math.floor(elapsed / 105) % 2;
+
+  if (finishedAt !== undefined) {
+    const departure = time - finishedAt - 250;
+    if (departure <= 0) return { x:stationX, pose:'nod' };
+    const exitX = stationX + departure * pace;
+    if (exitX >= entranceX) return;
+    return { x:exitX, pose:walk(departure), mirrored:true };
+  }
+
+  const reassure = blockedAt !== undefined && time - blockedAt < 900;
+  if (x > stationX) return { x, pose:walk(age), reassure };
+  if (reassure) return { x, pose:'reassure', reassure };
+  return { x, pose:car.done || game.occupied ? 'watch' : 'point' };
+}
+
+function paintSupport(ctx, actor) {
+  if (!actor) return;
+  const frameSize = 129 * workerScale('support') * .84;
+  ctx.save();
+  ctx.translate(actor.x, supportStation.ground);
+  ctx.fillStyle = '#29394438';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, actor.pose.startsWith('walk') ? 24 : 14, 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (actor.mirrored) ctx.scale(-1, 1);
+  image(ctx, assets.supportPoses[actor.pose], -frameSize / 2, -frameSize * (755 / 768), frameSize, frameSize);
+  ctx.restore();
+}
+
+const misterStation = { x:stations.upstream.from + 88, ground:286, step:28 };
+
+export function misterActor(game, time) {
+  const scene = game.misterScene;
+  if (!scene || game.over) return;
+  const { startedAt, resumedAt } = scene;
+  const { x, step } = misterStation;
+  const age = time - startedAt;
+  const stepTime = 220;
+  const wristTime = 450;
+  const pointTime = 780;
+  const wristAt = rules.clockStop + stepTime;
+  const pointAt = wristAt + wristTime;
+  if (resumedAt !== undefined) {
+    const departure = time - resumedAt - 160;
+    if (departure <= 0) return { x:x - step, pose:'ready' };
+    const exitX = x - step + departure * .31;
+    if (exitX > width + 64) return;
+    return { x:exitX, pose:'walk' + Math.floor(departure / 105) % 2 };
+  }
+  if (age < rules.clockStop) return { x, pose:'ready' };
+  if (age < wristAt) {
+    return { x:x - step * smooth((age - rules.clockStop) / stepTime), pose:'step' };
+  }
+  if (age < pointAt) return { x:x - step, pose:'watch', glow:1 - (age - wristAt) / wristTime };
+  if (age < pointAt + pointTime) return { x:x - step, pose:'point' };
+  if (age >= rules.bonusTime - rules.bonusWarning) return { x:x - step, pose:'watch' };
+  return { x:x - step, pose:'ready' };
+}
+
+function paintMister(ctx, actor, flash) {
+  if (!actor) return;
+  const frameSize = 129 * workerScale('mister') * .84;
+  ctx.save();
+  ctx.filter = 'none';
+  ctx.translate(actor.x, misterStation.ground);
+  ctx.fillStyle = '#29394438';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, actor.pose.startsWith('walk') ? 24 : 14, 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const poseOffset = actor.pose === 'point' ? -.063 * frameSize : 0;
+  image(ctx, assets.misterPoses[actor.pose], -frameSize / 2 + poseOffset, -frameSize * (755 / 768), frameSize, frameSize);
+  if (actor.glow && flash) {
+    ctx.globalAlpha = actor.glow * .75;
+    ctx.strokeStyle = '#b8f5ff';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(frameSize * .032, -frameSize * .61, 4 + (1 - actor.glow) * 12, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+const inspectorChargeStation = { x:83, ground:280, offstage:-64, pace:.29 };
+const approvalTiming = { arrive:520, stamp:850, nod:1070, wave:1350, leave:1940 };
+
+export function inspectorApprovalPosition(game) {
+  const [downstream, current] = game.normalVehicles();
+  const pace = crossing / game.takt * game.conveyorSpeedFactor;
+  const clearance = 52;
+  const from = downstream.x + bodyEdges(downstream.car.model.id).rear + clearance - pace * approvalTiming.stamp;
+  const to = current.x + bodyEdges(current.car.model.id).front - clearance - pace * approvalTiming.leave;
+  // Pick a fixed spot in the projected gap so the stamp and wave do not slide with the belt.
+  const open = from <= to ? Math.max(from, Math.min(inspectorChargeStation.x, to))
+    : (from + to) / 2;
+  return Math.max(inspectorChargeStation.x, open);
+}
+
+export function inspectorChargeActor(age, x = inspectorChargeStation.x) {
+  const { offstage, pace } = inspectorChargeStation;
+  const { arrive, stamp, nod, wave, leave } = approvalTiming;
+  const walk = elapsed => 'walk' + Math.floor(elapsed / 110) % 2;
+  if (!Number.isFinite(age) || age < 0) return;
+  if (age < arrive) return { x:Math.max(offstage, x - (arrive - age) * pace), pose:walk(age) };
+  if (age < stamp) return { x, pose:'review' };
+  if (age < nod) return { x, pose:'stamp', glow:1 - (age - stamp) / (wave - stamp) };
+  if (age < wave) return { x, pose:'nod', glow:1 - (age - stamp) / (wave - stamp) };
+  if (age < leave) return { x, pose:'wave' + Math.floor((age - wave) / 145) % 2 };
+  const exitX = x - (age - leave) * pace;
+  if (exitX <= offstage) return;
+  return { x:exitX, pose:walk(age - leave), leaving:true };
+}
+
+function paintInspectorCharge(ctx, actor, flash) {
+  if (!actor) return;
+  const size = 129 * workerScale('inspector') * .84;
+  ctx.save();
+  ctx.translate(actor.x, inspectorChargeStation.ground);
+  ctx.fillStyle = '#29394438';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, actor.pose.startsWith('walk') ? 23 : 13, 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (actor.leaving) ctx.scale(-1, 1);
+  image(ctx, assets.inspectorChargePoses[actor.pose], -size / 2, -size * (755 / 768), size, size);
+  if (actor.glow) {
+    const x = size * .27;
+    const y = -size * .69;
+    const radius = flash ? 13 + (1 - actor.glow) * 5 : 13;
+    ctx.globalAlpha = flash ? actor.glow : 1;
+    polygon(ctx, '#ffe394', Array.from({length:6}, (_, i) => {
+      const angle = i * Math.PI / 3 - Math.PI / 2;
+      return [x + Math.cos(angle) * radius, y + Math.sin(angle) * radius];
+    }));
+    polygon(ctx, '#b47827', [[x-6,y],[x-3,y-2],[x-1,y+1],[x+5,y-5],[x+7,y-3],[x-1,y+5]]);
+  }
+  ctx.restore();
+}
+
+export function paintLine(canvases, game, feedback, inspection, inspectorCharge) {
   const bonus = game.bonus;
   const time = game.clock;
   const sceneTime = bonus ? time - (rules.bonusTime - bonus.left) : time;
@@ -203,6 +501,11 @@ export function paintLine(canvases, game, feedback, inspection) {
 
   if (bonus) for (const ctx of [bg, conveyor, vehicles, people]) ctx.filter = 'grayscale(1)';
   backdrop(bg);
+  if (inspectorCharge && !inspection && !game.over && !bonus) {
+    paintInspectorCharge(bg, inspectorChargeActor(time - inspectorCharge.startedAt, inspectorCharge.x), game.settings.flash);
+  }
+  paintMister(bg, misterActor(game, time), game.settings.flash);
+  paintAdjustmentStation(bg, game, sceneTime);
   belt(conveyor, -game.lineDistance + (bonus ? (rules.bonusTime - bonus.left) * .65 : 0));
   for (const {car, x} of entries) {
     const {front, rear} = bodyEdges(car.model.id);
@@ -227,10 +530,17 @@ export function paintLine(canvases, game, feedback, inspection) {
   const downPose = stance(down, (game.over && !game.timeUp) || sceneTime < game.downstreamAngryUntil ? 'angry' : undefined);
   const upPose = stance(up);
   const sceneActor = inspection ? inspectionActor(inspection, down.x) : null;
-  worker(people, 'downstream', sceneActor?.downAt ?? down.x,
-    inspection && inspection.age >= inspectorScene.slap ? 'surprised' : downPose);
+  let inspectionResponse = downPose;
+  if (inspection && inspection.age >= inspectorScene.slap) {
+    inspectionResponse = sceneActor.leaving ? 'inspection-watch' : 'inspection-cheek';
+  }
+  worker(people, 'downstream', sceneActor?.downAt ?? down.x, inspectionResponse);
   if (sceneActor) paintInspection(people, effects, sceneActor, inspection, game.settings.flash);
   worker(people, 'upstream', up.x, upPose);
+  paintVeteran(people, bg, game, sceneTime);
+  paintRookie(people, game, sceneTime);
+  const support = supportActor(game, sceneTime);
+  paintSupport(bg, support);
   if (reaction) {
     for (const [key, x] of [['downstream', down.x], ['upstream', up.x]]) {
       const y = workerGroundY - 103 * workerScale(key);
@@ -244,7 +554,7 @@ export function paintLine(canvases, game, feedback, inspection) {
   const activeWork = !game.over && workAge < rules.workPose && (bonus || !game.car.done);
   const workX = player.x + (activeWork ? 5 : 0);
   const atVehicle = bonus ? !bonus.car.done : !game.car.done && !game.car.missed && !game.occupied;
-  const workPose = game.over && !game.timeUp ? 'sad' : player.pose || (atVehicle ? (activeWork ? playerToolPoses[feedback.tool] : 'rear0') : '');
+  const workPose = game.over && !game.timeUp ? 'sad' : player.pose || (atVehicle ? (activeWork ? playerToolPoses[feedback.tool] : 'rearSpannerReady') : '');
   const illustratedTool = worker(people, 'player', workX, workPose);
 
   const freezeAge = bonus ? rules.bonusTime - bonus.left - rules.clockStop : Infinity;
@@ -287,4 +597,5 @@ export function paintLine(canvases, game, feedback, inspection) {
     }
     effects.restore();
   }
+  return support;
 }

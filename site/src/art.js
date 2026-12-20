@@ -1,4 +1,4 @@
-import { assets, rules } from './config.js?v=4c7ec6829a89';
+import { assets, rules, tools } from './config.js?v=7548ac36792e';
 
 const images = new Map();
 function bitmapFor(url) {
@@ -34,10 +34,13 @@ export function polygon(ctx, color, points) {
   points.slice(1).forEach(point => ctx.lineTo(...point));
   ctx.closePath(); ctx.fillStyle = color; ctx.fill();
 }
+export const tractorSprite = { left:-126, top:-175, width:252, height:178.5 };
+
 export function tractor(ctx, id, x, y, size = 1, bonnet = 1) {
   ctx.save(); ctx.translate(x, y); ctx.scale(size, size);
-  const skin = assets.tractors[id - 1];
-  const body = [-126, -175, 252, 178.5];
+  const skin = assets.tractors[id];
+  const { left, top, width, height } = tractorSprite;
+  const body = [left, top, width, height];
   if (bonnet >= 1 && image(ctx, skin.closed, ...body)) {
     ctx.restore();
     return;
@@ -50,8 +53,8 @@ export function tractor(ctx, id, x, y, size = 1, bonnet = 1) {
     ctx.restore();
     return;
   }
-  const cab = [4, 6, 7].includes(id);
-  const paint = ['#ef702d', '#dd5d23', '#ff853d', '#f4732f', '#da5525', '#ed6835', '#f77d2f'][id - 1];
+  const cab = [4, 7, 8, 9, 10].includes(id);
+  const paint = { 1:'#ef702d', 2:'#dd5d23', 4:'#f4732f', 5:'#da5525', 7:'#f77d2f', 8:'#f06b26', 9:'#e95e22', 10:'#f5712b', 11:'#f67f33', 12:'#e65c21' }[id];
   rect(ctx, '#323741', -104, -49, 207, 32);
   rect(ctx, '#ac411b', -106, -59, 203, 22);
   rect(ctx, '#273238', -104, -90, 95, 45);
@@ -88,55 +91,64 @@ const uniforms = { player: '#899392', upstream: '#477875', downstream: '#607277'
 // Transparent pixels below the soles, visible sprite height, and display height
 // in units of the 768px player work frame. Display heights account for posture.
 const workerFrames = {
-  'player': [2, 258, 660],
-  'upstream': [2, 266, 660],
-  'downstream': [2, 266, 660],
-  'downstream-angry': [0, 560, 660],
+  'player': [2, 264, 660],
+  'upstream': [2, 264, 660],
+  'downstream': [2, 264, 660],
+  'downstream-angry': [13, 660, 660],
   'downstream-inspect': [13, 660, 660],
-  'downstream-surprised': [0, 500, 625],
-  'downstream-walk0': [0, 517, 635],
-  'downstream-walk1': [0, 360, 635],
-  'downstream-walkPassing0': [0, 517, 650],
-  'downstream-walkPassing1': [0, 354, 650],
-  'downstream-work': [0, 373, 565],
-  'player-hammer': [0, 495, 560],
+  'downstream-inspection-cheek': [13, 660, 660],
+  'downstream-inspection-watch': [13, 660, 660],
+  'downstream-surprised': [13, 660, 625],
+  'downstream-walk0': [13, 660, 635],
+  'downstream-walk1': [13, 660, 635],
+  'downstream-walkPassing0': [13, 660, 650],
+  'downstream-walkPassing1': [13, 660, 650],
+  'downstream-work': [13, 660, 565],
+  'player-spanner': [13, 660, 660],
   'player-phillips': [0, 525, 560],
   'player-pliers': [0, 517, 560],
-  'player-rear0': [13, 660, 660],
+  'player-rearSpannerReady': [13, 660, 660],
   'player-rear1': [13, 660, 660],
-  'player-rearHammer': [13, 660, 660],
-  'player-rearPliers': [13, 659, 660],
+  'player-rearSpanner': [13, 660, 660],
+  'player-rearPliers': [13, 660, 660],
   'player-rearSocket': [13, 660, 660],
-  'player-rearPhillips': [14, 659, 660],
-  'player-sad': [0, 498, 585],
+  'player-rearPhillips': [13, 660, 660],
+  'player-sad': [13, 660, 585],
   'player-socket': [0, 536, 635],
   'player-torque': [0, 537, 560],
-  'player-walk0': [0, 527, 635],
-  'player-walk1': [0, 528, 635],
-  'player-walkPassing0': [0, 504, 650],
-  'player-walkPassing1': [0, 518, 650],
-  'upstream-crouch': [0, 430, 450],
-  'upstream-rear0': [13, 565, 565],
-  'upstream-rear1': [13, 565, 565],
-  'upstream-retreat': [0, 517, 605],
-  'upstream-surprised': [0, 520, 625],
-  'upstream-walk0': [0, 484, 635],
-  'upstream-walk1': [0, 474, 635],
-  'upstream-walkPassing0': [0, 530, 650],
-  'upstream-walkPassing1': [0, 530, 650],
-  'upstream-work': [0, 430, 450],
+  'player-walk0': [13, 660, 635],
+  'player-walk1': [13, 660, 635],
+  'player-walkPassing0': [13, 660, 650],
+  'player-walkPassing1': [13, 660, 650],
+  'upstream-crouch': [13, 660, 450],
+  'upstream-rear0': [13, 660, 565],
+  'upstream-rear1': [13, 660, 565],
+  'upstream-retreat': [13, 660, 605],
+  'upstream-surprised': [13, 660, 625],
+  'upstream-walk0': [13, 660, 635],
+  'upstream-walk1': [13, 660, 635],
+  'upstream-walkPassing0': [13, 660, 650],
+  'upstream-walkPassing1': [13, 660, 650],
+  'upstream-work': [13, 660, 450],
 };
 
-function alignedWorker(ctx, key, pose) {
+export function workerSprite(key, pose) {
   const posePath = assets.poses[key]?.[pose];
   const path = posePath ?? assets.people[key];
   const frame = workerFrames[posePath ? key + '-' + pose : key];
-  if (!frame) return false;
+  if (!frame) return;
   const [padding, visibleHeight, displayHeight] = frame;
   const sourceHeight = posePath ? 768 : 270;
   const scale = (129 / 768) * displayHeight / visibleHeight;
   const width = sourceHeight * (2 / 3) * scale;
-  return image(ctx, path, -width / 2, -(sourceHeight - padding) * scale, width, sourceHeight * scale);
+  return { path, width, height:sourceHeight * scale, belowFeet:padding * scale };
+}
+
+function alignedWorker(ctx, key, pose) {
+  const sprite = workerSprite(key, pose);
+  if (!sprite) return false;
+  const { path, width, height, belowFeet } = sprite;
+  return image(ctx, path, -width / 2, belowFeet - height, width, height);
 }
 
 export function person(ctx, key, x, y, size = 1, pose = '', alignFeet = false) {
@@ -171,8 +183,10 @@ export function toolArt(canvas, id) {
   ctx.translate(24, 24); ctx.rotate(-.55);
   const steel = '#cad6d3', teal = '#48b9ac';
   if (id === 0) {
-    rect(ctx, '#dbab64', -3, -9, 6, 28);
-    rect(ctx, steel, -14, -16, 28, 10);
+    rect(ctx, steel, -2.5, -12, 5, 24);
+    const jaw = [[-7,-21],[-3.5,-20],[-3.5,-15],[3.5,-15],[3.5,-20],[7,-21],[8,-15],[4,-10],[-4,-10],[-8,-15]];
+    polygon(ctx, steel, jaw);
+    polygon(ctx, steel, jaw.map(([x,y]) => [-x,-y]));
   } else if (id === 1) {
     polygon(ctx, steel, [[-7,-18],[-2,-7],[2,-7],[7,-18],[8,-5],[0,4],[-8,-5]]);
     polygon(ctx, '#de7950', [[0,-2],[4,0],[10,16],[5,18],[0,5],[-5,18],[-10,16],[-4,0]]);
@@ -259,4 +273,41 @@ export function render(canvas, game, settings) {
   tractor(ctx, model, x, 280, 1.05, car ? closed : 1);
   person(ctx, 'player', (bonus ? 500 : x) - 19, 296, 1, game?.over ? 'sad' : '');
   if (game?.healedAt !== undefined && time - game.healedAt < 600) image(ctx, assets.recovery, 390, 135, 220, 155);
+}
+
+export const toolNames = ['スパナ', 'ラジペン', 'トルクレンチ', 'ソケット', 'プラスビット'];
+
+export function toolIcon(id) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 48;
+  canvas.dataset.toolIcon = id;
+  toolArt(canvas, id);
+  const bitmap = bitmapFor(assets.tools[id]);
+  if (bitmap && !bitmap.complete) bitmap.addEventListener('load', () => toolArt(canvas, id), { once:true });
+  return canvas;
+}
+
+export function toolStep(id) {
+  const step = document.createElement('span');
+  step.className = 'step';
+  step.title = tools[id].name;
+  step.setAttribute('aria-label', tools[id].name);
+  step.append(toolIcon(id));
+  return step;
+}
+
+export function toolButton(tool, keyboard = false) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'tool';
+  button.dataset.gesture = tool.gesture;
+  const tap = tool.gesture === 'tap';
+  button.setAttribute('aria-label', tool.name + (tap ? ' タッチ' : ' 上フリック'));
+  const label = document.createElement('span');
+  label.innerHTML = toolNames[tool.id] + '<small>' + (tap
+    ? '<b class="gesture-symbol" aria-hidden="true">●</b> タッチ'
+    : '<b class="gesture-symbol" aria-hidden="true">↑</b> フリック') +
+    (keyboard ? ' <kbd>' + (tool.id + 1) + '</kbd>' : '') + '</small>';
+  button.append(toolIcon(tool.id), label);
+  return button;
 }
