@@ -1,4 +1,4 @@
-import { assets, rules, tools } from './config.js?v=7548ac36792e';
+import { assets, rules, tools } from './config.js?v=a0bf6ecabbb9';
 
 const images = new Map();
 function bitmapFor(url) {
@@ -13,6 +13,10 @@ function bitmapFor(url) {
 
 export function preloadArt(urls) {
   for (const url of urls) bitmapFor(url);
+}
+
+export function decodeArt(url) {
+  return bitmapFor(url).decode();
 }
 
 export function image(ctx, url, x, y, w, h) {
@@ -310,4 +314,40 @@ export function toolButton(tool, keyboard = false) {
     (keyboard ? ' <kbd>' + (tool.id + 1) + '</kbd>' : '') + '</small>';
   button.append(toolIcon(tool.id), label);
   return button;
+}
+
+// Keep dialogue outside the controls and vehicle silhouettes, then aim the tail
+// from the edge of the chosen bubble toward the speaker's head.
+export function placeSpeechBubble(stage, bubble, xPercent, yPercent, obstacles = []) {
+  const frame = stage.getBoundingClientRect();
+  if (!frame.width || !frame.height) return;
+  const bounds = bubble.getBoundingClientRect();
+  const speakerX = frame.width * xPercent / 100;
+  const speakerY = frame.height * yPercent / 100;
+  const inset = 3;
+  const avoid = [...obstacles, ...Array.from(stage.querySelectorAll(
+    '.sequence:not([hidden]), .overtime-mecha-hud:not([hidden]), .stations span'
+  ), node => node.getBoundingClientRect())];
+  const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
+  const rows = [speakerY - bounds.height - 14, frame.height * .25, frame.height * .15, frame.height * .36, inset];
+  const centers = [speakerX, speakerX - bounds.width * .58, speakerX + bounds.width * .58,
+    frame.width * .18, frame.width * .82];
+  let best;
+  for (const row of rows) for (const center of centers) {
+    const x = clamp(center - bounds.width / 2, inset, frame.width - bounds.width - inset);
+    const y = clamp(row, inset, frame.height - bounds.height - inset);
+    const overlap = avoid.reduce((area, rect) => area +
+      Math.max(0, Math.min(x + bounds.width + 4, rect.right - frame.left) - Math.max(x - 4, rect.left - frame.left)) *
+      Math.max(0, Math.min(y + bounds.height + 7, rect.bottom - frame.top) - Math.max(y - 4, rect.top - frame.top)), 0);
+    const score = overlap * 10000 + Math.hypot(x + bounds.width / 2 - speakerX, y + bounds.height - speakerY);
+    if (!best || score < best.score) best = { x, y, score };
+  }
+  const tailX = clamp(speakerX - best.x, 7, bounds.width - 7);
+  const tailY = speakerY < best.y + bounds.height / 2 ? 0 : bounds.height;
+  const angle = Math.atan2(speakerY - best.y - tailY, speakerX - best.x - tailX) * 180 / Math.PI - 90;
+  bubble.style.setProperty('--bubble-left', best.x + 'px');
+  bubble.style.setProperty('--bubble-top', best.y + 'px');
+  bubble.style.setProperty('--tail-x', tailX + 'px');
+  bubble.style.setProperty('--tail-y', tailY + 'px');
+  bubble.style.setProperty('--tail-angle', angle + 'deg');
 }

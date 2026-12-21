@@ -1,4 +1,4 @@
-import vehicles from './vehicles-data.js?v=7548ac36792e';
+import vehicles from './vehicles-data.js?v=a0bf6ecabbb9';
 
 export const { tools, tractors, normalWeights, bonusWeights } = vehicles;
 export const rules = {
@@ -41,9 +41,9 @@ export const dialogue = {
   ending: 'おい！ ライフを全部使い切っただろ！ 今日はここまでだ！'
 };
 
-const art = name => './src/assets/art/' + name + '.png?v=7548ac36792e';
-const audio = name => './src/assets/audio/' + name + '.wav?v=7548ac36792e';
-const jingle = name => './src/assets/audio/bgm/' + name + '.mp3?v=7548ac36792e';
+const art = name => './src/assets/art/' + name + '.png?v=a0bf6ecabbb9';
+const audio = name => './src/assets/audio/' + name + '.wav?v=a0bf6ecabbb9';
+const jingle = name => './src/assets/audio/bgm/' + name + '.mp3?v=a0bf6ecabbb9';
 const characters = { player:'player', upstream:'maeda', downstream:'goto' };
 const tracks = {
   home: 'home_good-morning-factory_loop',
@@ -98,6 +98,8 @@ export const assets = {
     ...Object.entries(characters).map(([role, name]) => [role, art('portraits/' + name)]),
     ...relief.map(role => [role.art, art('portraits/relief/' + role.art)])
   ]),
+  castPortraits: Object.fromEntries(Object.entries(characters).map(([role, name]) => [role, art('portraits/' + name + '-cutout')])),
+  castMotifs: Object.fromEntries(Object.entries(characters).map(([role, name]) => [role, art('portraits/' + name + '-motif')])),
   profileBackdrops: Object.fromEntries(['rookie','support','line_adjuster','veteran','inspector','mister_m']
     .map(role => [role, art('portraits/relief/backgrounds/' + role)])),
   gameOver: art('scenes/game-over-goto'),

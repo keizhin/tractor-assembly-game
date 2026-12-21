@@ -1,7 +1,7 @@
-import { assets, rules, inspectorScene } from './config.js?v=7548ac36792e';
-import { image, rect, circle, polygon, tractor, person } from './art.js?v=7548ac36792e';
+import { assets, rules, inspectorScene } from './config.js?v=a0bf6ecabbb9';
+import { image, rect, circle, polygon, tractor, person } from './art.js?v=a0bf6ecabbb9';
 
-import { conveyor as line, bodyEdges, crossing, tractorGroundY } from './conveyor.js?v=7548ac36792e';
+import { conveyor as line, bodyEdges, crossing, tractorGroundY } from './conveyor.js?v=a0bf6ecabbb9';
 
 const { width, height, left, right, beltY, spriteScale } = line;
 const walkingFrames = ['walk0','walkPassing0','walk1','walkPassing1'];
@@ -42,7 +42,7 @@ export function upstreamWorker(vehicles, game) {
     pose:'retreat', working:false };
 }
 
-function layer(canvas) {
+export function lineLayer(canvas) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
   ctx.filter = 'none';
@@ -50,7 +50,18 @@ function layer(canvas) {
   return ctx;
 }
 
-function backdrop(ctx) {
+export function paintFactory(ctx, background) {
+  if (!image(ctx, background, 0, 0, width, height)) paintNormalFactory(ctx);
+  // Continue the sector lines on the floor in front of the conveyor only.
+  for (const [x, outward] of [[left, -1], [right, 1]]) {
+    for (const [offset, color] of [[0, '#cf4a38'], [8 * outward, '#2387bb']]) {
+      const edge = x + offset;
+      polygon(ctx, color, [[edge,350], [edge+4,350], [edge+4+outward*42,400], [edge+outward*42,400]]);
+    }
+  }
+}
+
+function paintNormalFactory(ctx) {
   if (!image(ctx, assets.lineBackground, 0, 0, width, height)) {
     image(ctx, assets.background, 0, 0, width, height);
   }
@@ -61,16 +72,9 @@ function backdrop(ctx) {
   ctx.clip();
   image(ctx, assets.lineWalls, 0, 0, width, height);
   ctx.restore();
-  // Continue the sector lines on the floor in front of the conveyor only.
-  for (const [x, outward] of [[left, -1], [right, 1]]) {
-    for (const [offset, color] of [[0, '#cf4a38'], [8 * outward, '#2387bb']]) {
-      const edge = x + offset;
-      polygon(ctx, color, [[edge,350], [edge+4,350], [edge+4+outward*42,400], [edge+outward*42,400]]);
-    }
-  }
 }
 
-function belt(ctx, distance) {
+export function paintConveyor(ctx, distance) {
   const customBelt = assets.belt;
   if (customBelt) {
     const offset = modulo(distance, width);
@@ -116,25 +120,29 @@ function worker(ctx, key, x, pose) {
   return person(ctx, key, x, workerGroundY, workerScale(key), pose, true);
 }
 
-export function playerAtWork(game, ownX) {
-  const offset = playerWorkOffset;
-  const readyX = right - offset;
-  if (game.bonus) return { x:485, pose:'' };
-  const finished = game.car.done ? game.car : game.previousCar;
-  if (finished?.closedDistance === undefined) return { x:ownX - offset, pose:'' };
-
-  const startX = finished.anchor - finished.closedDistance - offset;
+export function returnToWork(startX, age, nextX, nextAge) {
+  const readyX = right - playerWorkOffset;
   const distance = Math.max(0, readyX - startX);
-  const age = game.clock - finished.closedAt;
-  const walked = Math.min(distance, age * rules.returnWalkSpeed);
+  const walked = Math.min(distance, Math.max(0, age) * rules.returnWalkSpeed);
   if (walked < distance) {
     const frame = Math.floor(walked * walkingFrames.length / stride) % walkingFrames.length;
     return { x:startX + walked, pose:walkingFrames[frame] };
   }
-  if (finished === game.car) return { x:readyX, pose:'' };
+  if (nextX === undefined) return { x:readyX, pose:'' };
+  const joinAge = Math.min(nextAge, age - distance / rules.returnWalkSpeed);
+  return { x:mix(readyX, nextX, smooth(joinAge / rules.returnJoin)), pose:'' };
+}
 
-  const joinAge = Math.min(game.elapsed, age - distance / rules.returnWalkSpeed);
-  return { x:mix(readyX, ownX - offset, smooth(joinAge / rules.returnJoin)), pose:'' };
+export function playerAtWork(game, ownX) {
+  if (game.bonus) return { x:485, pose:'' };
+  const current = game.car;
+  const finished = current.done || current.missed ? current : game.previousCar;
+  const nextX = ownX - playerWorkOffset;
+  const returnedAt = finished?.closedDistance !== undefined ? finished.closedAt : finished?.missedAt;
+  if (returnedAt === undefined) return { x:nextX, pose:'' };
+
+  const startX = (finished.closedDistance === undefined ? left : finished.anchor - finished.closedDistance) - playerWorkOffset;
+  return returnToWork(startX, game.clock - returnedAt, finished === current ? undefined : nextX, game.elapsed);
 }
 
 function inspectionActor(scene, normalX) {
@@ -245,6 +253,7 @@ function paintAdjustmentStation(ctx, game, time) {
   rect(ctx, lamp, x+23, ground-68, 9, 12);
   circle(ctx, lamp, x+27.5, ground-68, 4.5);
   rect(ctx, adjusted ? '#ffeeab' : '#b3f8d3', x+24, ground-68, 2, 9);
+  return pose ? actorX : operateX;
 }
 
 function paintVeteran(people, background, game, time) {
@@ -297,6 +306,7 @@ function paintVeteran(people, background, game, time) {
   if (mirrored) ctx.scale(-1, 1);
   image(ctx, assets.veteranPoses[pose], -frameSize / 2, -frameSize * (755 / 768), frameSize, frameSize);
   ctx.restore();
+  return x;
 }
 
 function paintRookie(people, game, time) {
@@ -333,6 +343,7 @@ function paintRookie(people, game, time) {
   const footfall = departing ? 2 * Math.abs(Math.sin((time - endAt) / 120)) : 0;
   image(people, assets.rookiePoses[pose], x - frameSize / 2,
     workerGroundY - frameSize * (755 / 768) - footfall, frameSize, frameSize);
+  return x;
 }
 
 // The rear aisle lets the support worker stay at one station across vehicle changes.
@@ -376,7 +387,10 @@ function paintSupport(ctx, actor) {
   ctx.restore();
 }
 
-const misterStation = { x:stations.upstream.from + 88, ground:286, step:28 };
+export const misterGroundY = 286;
+export const misterFrameSize = 129 * workerScale('mister') * .84;
+export const misterFrameFoot = 755 / 768;
+const misterStation = { x:stations.upstream.from + 88, ground:misterGroundY, step:28 };
 
 export function misterActor(game, time) {
   const scene = game.misterScene;
@@ -408,7 +422,7 @@ export function misterActor(game, time) {
 
 function paintMister(ctx, actor, flash) {
   if (!actor) return;
-  const frameSize = 129 * workerScale('mister') * .84;
+  const frameSize = misterFrameSize;
   ctx.save();
   ctx.filter = 'none';
   ctx.translate(actor.x, misterStation.ground);
@@ -417,7 +431,7 @@ function paintMister(ctx, actor, flash) {
   ctx.ellipse(0, 0, actor.pose.startsWith('walk') ? 24 : 14, 3, 0, 0, Math.PI * 2);
   ctx.fill();
   const poseOffset = actor.pose === 'point' ? -.063 * frameSize : 0;
-  image(ctx, assets.misterPoses[actor.pose], -frameSize / 2 + poseOffset, -frameSize * (755 / 768), frameSize, frameSize);
+  image(ctx, assets.misterPoses[actor.pose], -frameSize / 2 + poseOffset, -frameSize * misterFrameFoot, frameSize, frameSize);
   if (actor.glow && flash) {
     ctx.globalAlpha = actor.glow * .75;
     ctx.strokeStyle = '#b8f5ff';
@@ -493,20 +507,22 @@ export function paintLine(canvases, game, feedback, inspection, inspectorCharge)
   const arrival = bonus ? smooth((time - bonus.arrivedAt) / (rules.turn * .5)) : 0;
   const departure = bonus?.car.done ? 1 - bonus.switchIn / rules.turn : 0;
   const bonusX = bonus?.car.done ? 505 + 690 * departure : mix(-170, 505, arrival);
-  const bg = layer(canvases.background);
-  const conveyor = layer(canvases.belt);
-  const vehicles = layer(canvases.vehicles);
-  const people = layer(canvases.people);
-  const effects = layer(canvases.effects);
+  const bg = lineLayer(canvases.background);
+  const conveyor = lineLayer(canvases.belt);
+  const vehicles = lineLayer(canvases.vehicles);
+  const people = lineLayer(canvases.people);
+  const effects = lineLayer(canvases.effects);
 
   if (bonus) for (const ctx of [bg, conveyor, vehicles, people]) ctx.filter = 'grayscale(1)';
-  backdrop(bg);
-  if (inspectorCharge && !inspection && !game.over && !bonus) {
-    paintInspectorCharge(bg, inspectorChargeActor(time - inspectorCharge.startedAt, inspectorCharge.x), game.settings.flash);
-  }
-  paintMister(bg, misterActor(game, time), game.settings.flash);
-  paintAdjustmentStation(bg, game, sceneTime);
-  belt(conveyor, -game.lineDistance + (bonus ? (rules.bonusTime - bonus.left) * .65 : 0));
+  paintFactory(bg);
+  const inspector = inspectorCharge && !inspection && !game.over && !bonus
+    ? inspectorChargeActor(time - inspectorCharge.startedAt, inspectorCharge.x) : undefined;
+  if (inspector) paintInspectorCharge(bg, inspector, game.settings.flash);
+  const mister = misterActor(game, time);
+  paintMister(bg, mister, game.settings.flash);
+  const adjusterX = paintAdjustmentStation(bg, game, sceneTime);
+
+  paintConveyor(conveyor, -game.lineDistance + (bonus ? (rules.bonusTime - bonus.left) * .65 : 0));
   for (const {car, x} of entries) {
     const {front, rear} = bodyEdges(car.model.id);
     if (x + rear < 0 || x + front > width || (bonus && car === game.car)) continue;
@@ -537,8 +553,8 @@ export function paintLine(canvases, game, feedback, inspection, inspectorCharge)
   worker(people, 'downstream', sceneActor?.downAt ?? down.x, inspectionResponse);
   if (sceneActor) paintInspection(people, effects, sceneActor, inspection, game.settings.flash);
   worker(people, 'upstream', up.x, upPose);
-  paintVeteran(people, bg, game, sceneTime);
-  paintRookie(people, game, sceneTime);
+  const veteranX = paintVeteran(people, bg, game, sceneTime);
+  const rookieX = paintRookie(people, game, sceneTime);
   const support = supportActor(game, sceneTime);
   paintSupport(bg, support);
   if (reaction) {
@@ -597,5 +613,8 @@ export function paintLine(canvases, game, feedback, inspection, inspectorCharge)
     }
     effects.restore();
   }
-  return support;
+  return {
+    support, upstream:up.x, downstream:sceneActor?.downAt ?? down.x, inspection:sceneActor?.x,
+    relief:[rookieX, support?.x, veteranX, mister?.x, adjusterX, inspector?.x]
+  };
 }

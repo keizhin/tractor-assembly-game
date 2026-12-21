@@ -1,5 +1,7 @@
-import { assets, tools } from './config.js?v=7548ac36792e';
-import { toolStep } from './art.js?v=7548ac36792e';
+import { conveyor } from './conveyor.js?v=a0bf6ecabbb9';
+import { misterGroundY, misterFrameSize, misterFrameFoot } from './line.js?v=a0bf6ecabbb9';
+import { assets, tools } from './config.js?v=a0bf6ecabbb9';
+import { toolStep } from './art.js?v=a0bf6ecabbb9';
 
 export const finalSetTime = 5000;
 export const finalSetCount = 6;
@@ -55,12 +57,15 @@ export class FinalAssembly {
   }
 }
 
-export function openFinalAssembly({ floor, controls, hud, order, meter, readout, clock, caption, previousCar, sound, onFinish }) {
+export function openFinalAssembly({ floor, controls, hud, order, meter, readout, caption, previousCar, sound, isStopped, previewFinal = false, onProgress, onSpeech, onWorkFrame, onOutcome, onFinish }) {
   const tractor = assets.finalTractor;
   const assembly = new FinalAssembly();
   const actor = document.createElement('img');
   actor.className = 'overtime-mister';
   actor.alt = 'ミスターM';
+  actor.style.width = misterFrameSize / conveyor.width * 100 + '%';
+  actor.style.height = misterFrameSize / conveyor.height * 100 + '%';
+  actor.style.top = (misterGroundY - misterFrameSize * misterFrameFoot) / conveyor.height * 100 + '%';
   const work = document.createElement('div');
   work.className = 'overtime-final-tractor';
   work.setAttribute('aria-label', '最終組立車両');
@@ -92,7 +97,7 @@ export function openFinalAssembly({ floor, controls, hud, order, meter, readout,
   actor.src = assets.misterPoses.walk0;
   actor.style.left = '107%';
   readout.textContent = '最終組立';
-  clock.textContent = '経過 1:30';
+  onProgress(0, 0);
   caption.textContent = '最終組立ラインへ切り替え';
 
   function displayPose(pose) {
@@ -120,15 +125,16 @@ export function openFinalAssembly({ floor, controls, hud, order, meter, readout,
       button.disabled = done;
       button.setAttribute('aria-current', String(Number(button.dataset.overtimeTool) === assembly.commands[assembly.step]));
     }
-    status.textContent = 'セット ' + (assembly.set + 1) + ' / 6　組付け済み ' + assembly.parts + ' / 6';
-    caption.textContent = done
-      ? assemblyOrder[assembly.parts - 1].name + 'を組み付けました'
-      : '指示された工具を順番に入力';
+    status.textContent = 'セット ' + (assembly.set + 1) + ' / 6　組付け済み ' + assembly.parts + ' / 6' +
+      (done ? '　' + assemblyOrder[assembly.parts - 1].name + 'を組み付けました' : '');
+    caption.textContent = '';
   }
 
   function startWork(now) {
     stage = 'work';
-    elapsed = 0;
+    onSpeech('');
+    elapsed = previewFinal ? finalTime - finalSetTime : 0;
+    onWorkFrame(elapsed);
     last = now;
     floor.dataset.phase = 'final-work';
     work.style.left = '50%';
@@ -137,13 +143,15 @@ export function openFinalAssembly({ floor, controls, hud, order, meter, readout,
     meter.max = finalSetTime;
     meter.value = finalSetTime;
     meter.setAttribute('aria-label','セット残り時間');
-    assembly.advance(0);
+    assembly.advance(elapsed);
     showOrder();
   }
 
+  const previousX = Number.parseFloat(previousCar?.style.left) || 50;
+
   function drawIntro(now) {
     if (previousCar && !previousCar.hidden) {
-      previousCar.style.left = (15.5 - 32 * progress(elapsed, 400)) + '%';
+      previousCar.style.left = (previousX - (previousX + 16) * progress(elapsed, 400)) + '%';
       previousCar.hidden = reducedMotion.matches || elapsed >= 400;
     }
     const walking = progress(elapsed - 400, 950);
@@ -152,10 +160,12 @@ export function openFinalAssembly({ floor, controls, hud, order, meter, readout,
     actor.classList.toggle('overtime-mister-facing-line', walking < 1);
     if (!spoke && elapsed >= speakAt) {
       spoke = true;
-      caption.textContent = 'ミスターM「君なら、これも組み立てられるはずだ。」';
+      caption.textContent = '';
+      onSpeech('ミスターM「君なら、これも組み立てられるはずだ。」', actor);
       sound.effect('mister-challenge');
     }
     if (elapsed >= arrivalAt) {
+      onSpeech('');
       work.hidden = false;
       work.style.left = (reducedMotion.matches ? 50 : -16 + 66 * progress(elapsed - arrivalAt, acceptAt - arrivalAt)) + '%';
       caption.textContent = '特別車両を搬入';
@@ -164,7 +174,7 @@ export function openFinalAssembly({ floor, controls, hud, order, meter, readout,
   }
 
   function advanceClock(now) {
-    if (last !== undefined && !document.hidden) {
+    if (last !== undefined && !isStopped()) {
       const dt = Math.max(0, now - last);
       elapsed += stage === 'intro' ? Math.min(50, dt) : dt;
     }
@@ -173,9 +183,10 @@ export function openFinalAssembly({ floor, controls, hud, order, meter, readout,
 
   function showOutcome() {
     stage = 'outcome';
+    onOutcome();
     elapsed = 0;
     floor.dataset.phase = 'final-outcome';
-    clock.textContent = '経過 2:00';
+    onProgress(finalTime, assembly.parts);
     controls.hidden = true;
     meter.hidden = true;
     const complete = assembly.parts === finalSetCount;
@@ -195,10 +206,10 @@ export function openFinalAssembly({ floor, controls, hud, order, meter, readout,
       showOutcome();
       return false;
     }
-    const seconds = 90 + Math.floor(elapsed / 1000);
-    clock.textContent = '経過 1:' + String(seconds - 60).padStart(2, '0');
+    onProgress(elapsed, assembly.parts);
     meter.value = finalSetTime - elapsed % finalSetTime;
     if (set !== assembly.set) showOrder();
+    onWorkFrame(elapsed);
     return true;
   }
 
@@ -215,23 +226,36 @@ export function openFinalAssembly({ floor, controls, hud, order, meter, readout,
 
   function resetFrame() { last = undefined; }
   document.addEventListener('visibilitychange', resetFrame);
+  if (previewFinal) {
+    assembly.parts = finalSetCount - 1;
+    for (const layer of parts.slice(0, assembly.parts)) {
+      layer.hidden = false;
+      layer.classList.add('installed');
+    }
+    work.hidden = false;
+    startWork(performance.now());
+    onProgress(elapsed, assembly.parts);
+  }
   frame = requestAnimationFrame(tick);
   return {
+    resetFrame,
     get parts() { return assembly.parts; },
     get token() { return stage === 'work' ? 'final:' + assembly.set : null; },
     input(id, gesture) {
-      if (stage !== 'work' || document.hidden) return;
+      if (stage !== 'work' || isStopped()) return;
       const set = assembly.set;
       advanceClock(performance.now());
       if (!syncWork()) return;
       const result = assembly.input(elapsed, set, id, gesture);
       if (!result) return;
+      if (result !== 'miss') onWorkFrame(elapsed, id);
       sound.effect(result === 'miss' ? 'miss' : 'tool' + id);
       if (result === 'assembled') {
         const part = parts[assembly.parts - 1];
         part.hidden = false;
         part.classList.add('installed');
         sound.effect('success');
+        onProgress(elapsed, assembly.parts);
       }
       showOrder();
     },

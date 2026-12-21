@@ -1,10 +1,13 @@
-import { tools, rules, inspectorScene, defaults, minimumTaktOptions, normalizeMinimumTakt, relief, dialogue, assets } from './config.js?v=7548ac36792e';
-import { Game } from './game.js?v=7548ac36792e';
-import { toolArt, preloadArt, toolButton, toolIcon as icon, toolNames as names, toolStep } from './art.js?v=7548ac36792e';
-import { paintLine, stationWorker, inspectorApprovalPosition } from './line.js?v=7548ac36792e';
-import { openOvertime } from './overtime.js?v=7548ac36792e';
-import { Sound } from './audio.js?v=7548ac36792e';
+import { tools, rules, inspectorScene, defaults, minimumTaktOptions, normalizeMinimumTakt, relief, dialogue, assets } from './config.js?v=a0bf6ecabbb9';
+import { Game } from './game.js?v=a0bf6ecabbb9';
+import { conveyor, bodyEdges, tractorGroundY } from './conveyor.js?v=a0bf6ecabbb9';
+import { toolArt, preloadArt, toolButton, toolIcon as icon, toolNames as names, toolStep, placeSpeechBubble, tractorSprite } from './art.js?v=a0bf6ecabbb9';
+import { paintLine, stationWorker, inspectorApprovalPosition } from './line.js?v=a0bf6ecabbb9';
+import { openOvertime } from './overtime.js?v=a0bf6ecabbb9';
+import { Sound } from './audio.js?v=a0bf6ecabbb9';
 
+const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+const clearPreview = localHost ? new URLSearchParams(location.search).get('test-clear') : null;
 const localPreview = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
   ? new URLSearchParams(location.search).get('test-relief')?.replaceAll('-', '_')
   : undefined;
@@ -24,6 +27,7 @@ const savedSettings = read('settings', {});
 const settings = { ...defaults, ...savedSettings };
 settings.characterVolume = savedSettings?.characterVolume ?? settings.se;
 settings.minimum = normalizeMinimumTakt(settings.minimum);
+settings.shiftMinutes = settings.shiftMinutes === 5 ? 5 : 8;
 if (savedSettings?.minimum !== undefined && savedSettings.minimum !== settings.minimum) save('settings', settings);
 const sound = new Sound(settings);
 sound.unlock(false);
@@ -35,6 +39,7 @@ let tutorialCar, visibleToolHint;
 const toolHints = new Map();
 let inspection, inspectorCharge, pendingInspections = 0;
 let multi = false;
+let overtimeSession, lastBuiltModel, continueClear;
 let overtimeEnabled = false, overtimeStarted = false, overtimeResult;
 let announcedCar, announcedBonus, workEffect, lastPreview, reliefImpact;
 const impactDetails = {
@@ -117,7 +122,6 @@ function emit(key, amount) {
   }
   if (key === 'shiftComplete') {
     sound.effect(game.planReached ? 'success' : 'heal');
-    if (game.planReached) sound.speak(game.over, 1);
     return;
   }
   if (key === 'relief') {
@@ -136,7 +140,10 @@ function emit(key, amount) {
   if (key === 'resumeTime') sound.speak(dialogue.surprised, 1.11);
   if (key === 'over' && !prepareResult().highScore) sound.speak(dialogue.ending, 1.07);
   if (key === 'warning' && settings.vibration && !document.hidden) navigator.vibrate?.(95);
-  if (key === 'success') feedback = { line: '組立完了', until: game.clock + 390 };
+  if (key === 'success') lastBuiltModel = game.activeCar.model;
+  if (key === 'success') feedback = game.productionCount === game.plannedCount
+    ? { line:'計画台数に到達！', until:game.clock + 1500 }
+    : { line:'組立完了', until:game.clock + 390 };
   if (key === 'miss' || key === 'protectedMiss') {
     workEffect = null;
     feedback = { line: key === 'protectedMiss' ? 'ルーキーのサポート中　手順を保持' : '入力ミス　手順を最初から',
@@ -150,41 +157,74 @@ function playReliefCue(kind) {
 }
 const modeNames = { 4:'NORMAL MODE', 3:'HARD MODE', 2:'HELL MODE' };
 
-function chooseMode(force = false) {
-  if (!force && read('skip-mode-select', false)) {
-    start();
-    return;
-  }
-  const choices = minimumTaktOptions.map(seconds => `<label class="mode-choice">
-    <input type="radio" name="start-mode" value="${seconds}" ${seconds === settings.minimum ? 'checked' : ''}>
+function overtimeMinimum() {
+  return normalizeMinimumTakt(read('overtime-minimum', settings.minimum));
+}
+
+function taktChoices(name, minimum) {
+  return minimumTaktOptions.map(seconds => `<label class="mode-choice">
+    <input type="radio" name="${name}" value="${seconds}" ${seconds === minimum ? 'checked' : ''}>
     <strong>${modeNames[seconds]}</strong><span>最低タクト ${seconds}秒</span>
   </label>`).join('');
-  showPanel('mode', 'モード選択', `<div class="mode-choices">${choices}</div>
-    <fieldset class="overtime-choice"><legend>ドパトラオーバータイム MODE</legend>
-      <label><input type="checkbox" id="continue-overtime" ${read('continue-overtime', false) ? 'checked' : ''}> 本編クリア後に続けて遊ぶ</label>
-      <button type="button" data-action="startOvertime" class="standalone-overtime">残業ラインから遊ぶ</button>
-    </fieldset><label class="mode-skip"><input type="checkbox" id="skip-mode-select">次回から選択をスキップ</label>`,
+}
+
+function chooseMode(force = false) {
+  if (!force && read('skip-mode-select', false)) {
+    startSelectedMode(read('normal-ready', true), read('continue-overtime', false));
+    return;
+  }
+  showPanel('mode', 'モード選択', `<fieldset class="mode-group">
+      <legend>通常タクトタイム <label class="mode-ready"><input type="checkbox" id="normal-ready" aria-label="通常タクトタイム READY" ${read('normal-ready', true) ? 'checked' : ''}> READY</label>
+        <select id="shiftMinutes" aria-label="通常プレイ時間">
+          <option value="5" ${settings.shiftMinutes === 5 ? 'selected' : ''}>5分</option>
+          <option value="8" ${settings.shiftMinutes === 8 ? 'selected' : ''}>8分</option>
+        </select>
+      </legend>
+      <div class="mode-choices">${taktChoices('start-mode', settings.minimum)}</div>
+    </fieldset>
+    <fieldset class="mode-group">
+      <legend>ドパトラ・オーバータイム <label class="mode-ready"><input type="checkbox" id="overtime-ready" aria-label="ドパトラ・オーバータイム READY" ${read('continue-overtime', false) ? 'checked' : ''}> READY</label> <small>（約2分）</small></legend>
+      <div class="mode-choices">${taktChoices('overtime-mode', overtimeMinimum())}</div>
+    </fieldset>
+    <label class="mode-skip"><input type="checkbox" id="skip-mode-select">次回から選択をスキップ</label>`,
     [['confirmMode','ゲームスタート'], ['home','ホーム']]);
-  document.querySelector('input[name="start-mode"]:checked').focus();
+  const normal = $('normal-ready');
+  const overtime = $('overtime-ready');
+  const startButton = $('panel-actions').querySelector('[data-action="confirmMode"]');
+  function updateReady() {
+    startButton.disabled = !normal.checked && !overtime.checked;
+  }
+  normal.addEventListener('change', updateReady);
+  overtime.addEventListener('change', updateReady);
+  updateReady();
+  normal.focus();
+}
+
+function startSelectedMode(normal, overtime) {
+  if (!normal && overtime) startOvertime();
+  else start();
 }
 
 function confirmMode() {
+  const normal = $('normal-ready').checked;
+  const overtime = $('overtime-ready').checked;
+  if (!normal && !overtime) return;
+  save('overtime-minimum', normalizeMinimumTakt(document.querySelector('input[name="overtime-mode"]:checked')?.value));
   settings.minimum = normalizeMinimumTakt(document.querySelector('input[name="start-mode"]:checked')?.value);
+  settings.shiftMinutes = Number($('shiftMinutes').value);
   save('settings', settings);
   save('skip-mode-select', $('skip-mode-select').checked);
-  save('continue-overtime', $('continue-overtime').checked);
-  start();
+  save('normal-ready', normal);
+  save('continue-overtime', overtime);
+  startSelectedMode(normal, overtime);
 }
 
 function finalAssemblyStat(parts) {
   return '<div><dt>最終組立</dt><dd>' + parts + ' / 6　' + (parts === 6 ? '完成' : '未完成') + '</dd></div>';
 }
 
-function startOvertime() {
-  if (panel === 'mode') {
-    settings.minimum = normalizeMinimumTakt(document.querySelector('input[name="start-mode"]:checked')?.value);
-    save('settings', settings);
-  }
+function startOvertime(previewFinal = false) {
+  closeOvertime();
   sound.unlock();
   sound.resetRun();
   sound.stopVoice();
@@ -192,20 +232,102 @@ function startOvertime() {
   pointers.clear();
   $('play').hidden = true;
   closePanel();
-  openOvertime(sound, {
-    life:rules.lives,
-    takt:settings.minimum * 1000,
+  overtimeSession = openOvertime(sound, {
+    takt:overtimeMinimum() * 1000,
+    previewFinal,
     onFinish({ completed, mascotCompleted, mechaCompleted, finalParts }) {
-      showPanel('overtimeResults', 'オーバータイム成績', '<dl class="stats">' +
-        '<div><dt>残業ライン完成</dt><dd>' + nf.format(completed) + ' 台</dd></div>' +
-        '<div><dt>マスコット完成</dt><dd>' + nf.format(mascotCompleted) + ' 台</dd></div>' +
-        '<div><dt>メカ娘完成</dt><dd>' + nf.format(mechaCompleted) + ' 台</dd></div>' + finalAssemblyStat(finalParts) + '</dl>',
-        [['startOvertime','リトライ'],['selectMode','モード選択'],['home','ホーム']]);
+      overtimeSession = undefined;
+      const result = { completed, mascotCompleted, mechaCompleted, finalParts };
+      showOvertimeClear(result, () => standaloneOvertimeResults(result));
+    }
+  });
+}
+
+function standaloneOvertimeResults({ completed, mascotCompleted, mechaCompleted, finalParts }) {
+  showPanel('overtimeResults', 'オーバータイム成績', '<dl class="stats">' +
+    '<div><dt>残業ライン完成</dt><dd>' + nf.format(completed) + ' 台</dd></div>' +
+    '<div><dt>マスコット完成</dt><dd>' + nf.format(mascotCompleted) + ' 台</dd></div>' +
+    '<div><dt>メカ娘完成</dt><dd>' + nf.format(mechaCompleted) + ' 台</dd></div>' + finalAssemblyStat(finalParts) + '</dl>',
+    [['startOvertime','リトライ'],['selectMode','モード選択'],['home','ホーム']]);
+}
+
+function showClear(kind, title, content, buttonLabel, duration, next) {
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  showPanel('clear-' + kind, title, content, [['continueClear',buttonLabel]]);
+  $('panel').classList.add('is-clear', 'clear-' + kind);
+  const button = $('panel-actions').firstElementChild;
+  continueClear = next;
+  if (!reduced) {
+    button.disabled = true;
+    setTimeout(() => {
+      if (button.isConnected) {
+        button.disabled = false;
+        button.focus({ preventScroll:true });
+      }
+    }, duration);
+  }
+}
+
+function showNormalClear() {
+  const overtime = overtimeEnabled;
+  const count = game.productionCount;
+  const plan = game.plannedCount;
+  const model = lastBuiltModel ?? game.previousCar?.model ?? game.car.model;
+  showClear('normal', '計画達成！', `
+    <div class="clear-stage clear-factory" style="--clear-image:url('${assets.lineBackground}')">
+      <i class="clear-andon" aria-hidden="true"></i>
+      <img class="clear-vehicle" src="${assets.tractors[model.id].closed}" alt="完成したトラクター">
+      <img class="clear-goto" src="${assets.people.downstream}" alt="後藤">
+      <img class="clear-maeda" src="${assets.people.upstream}" alt="前田">
+      <img class="clear-worker" src="${assets.people.player}" alt="プレイヤー">
+      <p class="actor-speech clear-speech clear-speech-left">よし、今日のラインは上出来だ！</p>
+      <p class="actor-speech clear-speech clear-speech-right">先輩、計画台数に届きました！</p>
+    </div>
+    <div class="clear-total">生産 <strong>${nf.format(count)}台</strong> ／ 計画 ${nf.format(plan)}台
+      ${count > plan ? '<small>計画＋' + nf.format(count - plan) + '台</small>' : ''}</div>
+`,
+    overtime ? 'オーバータイムへ' : 'リザルトへ', 3500, overtime ? continueToOvertime : results);
+  sound.speak('先輩、計画台数に届きました！ よし、今日のラインは上出来だ！');
+}
+
+function showOvertimeClear(result, next) {
+  if (result.finalParts !== 6) {
+    next();
+    return;
+  }
+  showClear('overtime', 'X TRACTOR 完成！', `
+    <div class="clear-stage clear-party" style="--clear-image:url('${assets.overtimeBackground}')">
+      <div class="clear-reflection" aria-hidden="true"></div>
+      <img class="clear-vehicle" src="${assets.finalTractor}" alt="完成したX tractor">
+      <img class="clear-mister" src="${assets.misterPoses.ready}" alt="ミスターM">
+      <p class="actor-speech clear-speech clear-speech-right">やはり、君なら組み立てられると思っていた。</p>
+    </div>
+    <div class="clear-total">最終組立 <strong>6 / 6</strong></div>
+`,
+    'リザルトへ', 4300, next);
+  sound.speak('やはり、君なら組み立てられると思っていた。');
+}
+
+function continueToOvertime() {
+  saveResult();
+  overtimeStarted = true;
+  $('shift-ending').hidden = true;
+  $('play').hidden = true;
+  sound.stopVoice();
+  closePanel();
+  overtimeSession = openOvertime(sound, {
+    takt:overtimeMinimum() * 1000,
+    onFinish(result) {
+      overtimeSession = undefined;
+      overtimeResult = result;
+      showOvertimeClear(result, results);
     }
   });
 }
 
 function start() {
+  closeOvertime();
+  lastBuiltModel = undefined;
   sound.unlock();
   sound.resetRun();
   game = new Game(settings, Math.random, emit);
@@ -213,7 +335,7 @@ function start() {
   overtimeStarted = false;
   overtimeResult = undefined;
   tutorialCar = firstPlay ? game.car : undefined;
-  if (firstPlay) {
+  if (firstPlay && clearPreview !== 'normal') {
     firstPlay = false;
     save('first-play-started', true);
   }
@@ -232,7 +354,13 @@ function start() {
   closePanel();
   draw();
 }
+function closeOvertime() {
+  overtimeSession?.close();
+  overtimeSession = undefined;
+}
+
 function home() {
+  closeOvertime();
   sound.stopJingles();
   game = null;
   syncTimeStopAudio();
@@ -245,6 +373,7 @@ function home() {
 function closePanel() {
   panel = null;
   $('panel').hidden = true;
+  overtimeSession?.setPaused(false);
   if (game && !game.over) {
     game.paused = false;
     previous = performance.now();
@@ -255,7 +384,7 @@ function showPanel(kind, title, content, actions) {
   panel = kind;
   const element = $('panel');
   element.classList.toggle('is-results', kind === 'results');
-  element.classList.remove('is-record', 'record-flash');
+  element.classList.remove('is-record', 'record-flash', 'is-clear', 'clear-normal', 'clear-overtime');
   $('panel-title').textContent = title;
   $('panel-content').innerHTML = content;
   $('panel-actions').replaceChildren(...actions.map(([action, label], i) => {
@@ -269,8 +398,9 @@ function showPanel(kind, title, content, actions) {
   $('panel-actions').firstElementChild.focus({ preventScroll:kind === 'results' });
 }
 function pause() {
-  if (!game || game.over || game.paused) return;
-  game.paused = true;
+  if (!overtimeSession && (!game || game.over || game.paused)) return;
+  if (overtimeSession) overtimeSession.setPaused(true);
+  else game.paused = true;
   sound.stopVoice();
   pointers.clear();
   navigator.vibrate?.(0);
@@ -360,7 +490,7 @@ function guide() {
     </ul>
   </section><section>
     <h3>生産台数・得点・タクトタイム</h3>
-    <p>画面上部に計画台数と生産台数が並びます。プレイ時間は最大8分。計画台数は設定した最低タクトから決まり、通常作業とボーナスで完成させた車両を生産台数に加えます。</p>
+    <p>画面上部に計画台数と生産台数が並びます。プレイ時間は5分または8分を選べます。計画台数はプレイ時間と最低タクトから決まり、通常作業とボーナスで完成させた車両を生産台数に加えます。</p>
     ${guideShot('ready','上段にタクト、速度レベル、現在の倍率と次の車両の工具順が表示されます。',[[.5,8,99,11.5]])}
     <p>通常作業の基礎点は、${Object.entries(rules.baseByCommands).map(([count, points]) => count + 'コマンドで' + points + '点').join('、')}です。タクトと完成位置に応じて倍率がかかります。</p>
     <h4>早期完了ボーナス</h4>
@@ -376,16 +506,25 @@ const npcNames = { upstream:'前田（前工程）', downstream:'後藤（後工
 const characterProfiles = [
   ['player', 'プレイヤー', '中央の区画を担当。指定された工具を順番に使い、組立が終わると作業開始位置に戻ります。'],
   ['upstream', npcNames.upstream, '気が弱く体力に自信がないものの、周りに優しく気を配ります。右側の区画でトラクターの乗降ステップ付近をインパクトで作業します。'],
-  ['downstream', npcNames.downstream, '左側の区画を担当する検査員。トラクターに並走し、タブレットで検査項目を確認します。未完了の車両が流れてくると、プレイヤーに注意します。']
+  ['downstream', npcNames.downstream, '左側の区画を担当する後工程作業者。トラクターに並走し、タブレットで検査項目を確認します。未完了の車両が流れてくると、プレイヤーに注意します。']
 ];
 
 function characters() {
-  const cards = characterProfiles.map(([role, name, description]) => `<section class="guide-character">
-    <img src="${assets.profiles[role]}" alt="${name}のバストアップ">
-    <h3>${name}</h3>
-    <p>${description}</p>
-  </section>`).join('');
-  showGuide('characters', 'キャラクター紹介', `<div class="guide-character-grid">${cards}</div>`);
+  // The gallery reads in the same spatial order as the right-to-left line.
+  const roles = ['downstream', 'player', 'upstream'];
+  const cards = roles.map(role => {
+    const [, name, description] = characterProfiles.find(profile => profile[0] === role);
+    return `<section class="guide-character cast-card" data-cast="${role}">
+      <div class="relief-portrait cast-portrait">
+        <div class="cast-hex" aria-hidden="true"></div>
+        <img class="cast-motif" src="${assets.castMotifs[role]}" alt="" aria-hidden="true">
+        <img class="cast-person" src="${assets.castPortraits[role]}" alt="${name}のバストアップ">
+      </div>
+      <h3>${name}</h3>
+      <p>${description}</p>
+    </section>`;
+  }).join('');
+  showGuide('characters', 'キャラクター紹介', `<div class="guide-character-grid cast-grid">${cards}<div class="cast-belt" aria-hidden="true"></div></div>`);
 }
 
 const reliefHelp = {
@@ -452,7 +591,7 @@ function animateRecordScore(score) {
 
 function saveResult() {
   const result = prepareResult();
-  if (!result.saved) {
+  if (!result.saved && clearPreview !== 'normal') {
     save('scores-final', [result.record, ...result.previous].sort((a,b) => b.score - a.score).slice(0,10));
     result.saved = true;
   }
@@ -498,14 +637,26 @@ function results() {
     sound.jingle('highScore');
   }
 }
-const actions = { start:chooseMode, confirmMode, startOvertime, selectMode:() => chooseMode(true), retry:start, home, pause, settings:showSettings,
+const actions = { start:chooseMode, confirmMode, startOvertime, selectMode:() => chooseMode(true), retry:() => overtimeSession && !game ? startOvertime() : start(), home, pause, settings:showSettings,
   playSettings() {
     if (!game || game.over) return;
     pause();
     showSettings();
   }, resume:closePanel, scores, guide, characters, reliefGuide,
+  previewFinalClear:() => startOvertime(true),
+  continueClear() {
+    if (!panel?.startsWith('clear-')) return;
+    const next = continueClear;
+    continueClear = undefined;
+    sound.stopVoice();
+    next?.();
+  },
   relief: () => game?.call(previewRelief),
   back() {
+    if (overtimeSession) {
+      pause();
+      return;
+    }
     closePanel();
     if (game) pause();
     else $('home').querySelector('[data-action="settings"]').focus();
@@ -527,14 +678,14 @@ document.addEventListener('click', event => {
 });
 document.addEventListener('keydown', event => {
   if (!event.repeat) sound.unlock();
-  if (!game || game.over || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+  if ((!overtimeSession && (!game || game.over)) || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
   if (event.key === 'Escape') {
     if (panel === 'settings') actions.back();
     else if (panel === 'pause') closePanel();
     else if (!panel) pause();
     return;
   }
-  if (panel) return;
+  if (panel || overtimeSession) return;
   const id = Number(event.key) - 1;
   if (/^[1-5]$/.test(event.key)) game.input(id, tools[id].gesture);
   if (event.key.toLowerCase() === 'r') actions.relief();
@@ -593,6 +744,13 @@ function drawInspection() {
   }
   caption.hidden = phase !== 'dialogue' || !!game.bonus;
   stage.dataset.inspection = phase;
+}
+
+function displaySpeech(bubble, line, x, y, obstacles) {
+  bubble.hidden = !line;
+  if (!line) return;
+  if (bubble.textContent !== line) bubble.textContent = line;
+  placeSpeechBubble(stage, bubble, x / 10, y, obstacles);
 }
 
 function draw() {
@@ -692,10 +850,12 @@ function draw() {
     sound.speak(dialogue.upstream, 1.12);
   }
   const downstreamAngry = !bonus && time < game.downstreamAngryUntil;
+  const speaker = downstreamAngry ? 'downstream' :
+    game.occupied || time < game.reactionUntil ? 'upstream' : '';
+  const speech = downstreamAngry ? dialogue.incomplete :
+    game.occupied ? dialogue.upstream : dialogue.surprised;
   const message = warning ? dialogue.time : game.warning ? '警告　搬送限界まであと少し' :
-    downstreamAngry ? npcNames.downstream + '「' + dialogue.incomplete + '」 ライフ −1' :
-    game.occupied ? npcNames.upstream + '「' + dialogue.upstream + '」' :
-    time < game.reactionUntil ? npcNames.upstream + '「' + dialogue.surprised + '」' :
+    downstreamAngry ? 'ライフ −1' :
     feedback && time < feedback.until ? feedback.line : game.support ? 'サポート中　残り ' + game.support + ' 台' : '';
   if ($('notice').textContent !== message) $('notice').textContent = message;
   $('notice').className = 'notice' + (game.warning || downstreamAngry || (message === feedback?.line && feedback.danger) ? ' danger' : '') +
@@ -740,7 +900,6 @@ function draw() {
       $('cutin-stars').textContent = '★'.repeat(relief[kind].rarity);
       $('portrait').src = assets.cutIns[kind];
       $('speaker').textContent = relief[kind].name;
-      $('quote').textContent = relief[kind].line;
       lastCutIn = game.cutIn;
       if (kind === 3) playReliefCue(kind);
     }
@@ -767,10 +926,29 @@ function draw() {
   $('progress-fill').classList.toggle('bonus', !!bonus);
   $('progress-fill').style.width = progress + '%';
   drawInspection();
-  const support = paintLine(lineCanvases, game, workEffect, inspection, inspectorCharge);
+  const cast = paintLine(lineCanvases, game, workEffect, inspection, inspectorCharge);
+  const frame = stage.getBoundingClientRect();
+  const carTop = frame.top + (tractorGroundY + tractorSprite.top * conveyor.spriteScale) / conveyor.height * frame.height;
+  const carBottom = carTop + tractorSprite.height * conveyor.spriteScale / conveyor.height * frame.height;
+  const obstacles = game.normalVehicles().map(({ car, x }) => {
+    const edges = bodyEdges(car.model.id);
+    return { left:frame.left + (x + edges.front) / conveyor.width * frame.width,
+      right:frame.left + (x + edges.rear) / conveyor.width * frame.width, top:carTop, bottom:carBottom };
+  });
+  const workerSpeech = $('worker-speech');
+  displaySpeech(workerSpeech, speaker ? speech : '', cast[speaker], 46, obstacles);
+  if (!workerSpeech.hidden) obstacles.push(workerSpeech.getBoundingClientRect());
+  const reliefKind = game.cutIn?.kind;
+  const reliefSpeech = $('relief-speech');
+  const fallbackX = reliefKind === 5 ? 125 : cutin.classList.contains('cutin-left') ? 230 : 800;
+  displaySpeech(reliefSpeech, cutin.hidden ? '' : relief[reliefKind].line,
+    cast.relief[reliefKind] ?? fallbackX, reliefKind <= 2 ? 43 : 34, obstacles);
+  if (!reliefSpeech.hidden) obstacles.push(reliefSpeech.getBoundingClientRect());
+  const inspectionCaption = $('inspection-dialogue');
+  if (!inspectionCaption.hidden) placeSpeechBubble(stage, inspectionCaption, (cast.inspection ?? 125) / 10, 43, obstacles);
   const supportCaption = $('support-dialogue');
-  supportCaption.hidden = !support?.reassure;
-  if (support?.reassure) supportCaption.style.setProperty('--support-x', support.x / 10 + '%');
+  supportCaption.hidden = !cast.support?.reassure;
+  if (cast.support?.reassure) placeSpeechBubble(stage, supportCaption, cast.support.x / 10, 33, obstacles);
   for (const canvas of document.querySelectorAll('[data-tool-icon]')) toolArt(canvas, Number(canvas.dataset.toolIcon));
 }
 function resize() {
@@ -787,7 +965,7 @@ observer.observe(stage);
 observer.observe($('home'));
 function musicMode() {
   if ($('overtime-preview')) return $('overtime-preview').dataset.music || 'quiet';
-  if (panel === 'results' || panel === 'overtimeResults') return 'quiet';
+  if (panel === 'results' || panel === 'overtimeResults' || panel?.startsWith('clear-')) return 'quiet';
   if (!game) return 'home';
   if (game.paused || game.over) return 'quiet';
   if (game.bonus) return 'bonus';
@@ -797,7 +975,7 @@ function musicMode() {
 function frame(now) {
   const dt = Math.max(0, now - (previous ?? now));
   previous = now;
-  if (game && panel !== 'results' && !overtimeStarted) {
+  if (game && panel !== 'results' && !panel?.startsWith('clear-') && !overtimeStarted) {
     game.update(dt);
     syncTimeStopAudio();
     draw();
@@ -808,9 +986,10 @@ function frame(now) {
           const reached = game.planReached;
           $('shift-ending').classList.toggle('plan-reached', reached);
           $('shift-title').textContent = reached ? '計画台数到達！！' : '作業時間終了！';
-          $('shift-message').textContent = reached ? '君も晴れて立派なラインマン💪' : '8分間の組立、お疲れさまでした！';
+          $('shift-message').textContent = reached ? '君も晴れて立派なラインマン💪' : game.shiftMinutes + '分間の組立、お疲れさまでした！';
           $('shift-counts').textContent = '計画 ' + nf.format(game.plannedCount) + ' 台 ／ 生産 ' + nf.format(game.productionCount) + ' 台';
-          $('shift-ending').hidden = false;
+          if (reached) showNormalClear();
+          else $('shift-ending').hidden = false;
         } else if (prepareResult().highScore) {
           results();
         } else {
@@ -820,23 +999,7 @@ function frame(now) {
           $('over-line').textContent = npcNames.downstream + '「' + dialogue.ending + '」';
         }
       }
-      if (now - endedAt >= rules.ending) {
-        if (overtimeEnabled && game.timeUp && game.planReached) {
-          saveResult();
-          overtimeStarted = true;
-          $('shift-ending').hidden = true;
-          $('play').hidden = true;
-          sound.stopVoice();
-          openOvertime(sound, {
-            life:game.life,
-            takt:settings.minimum * 1000,
-            onFinish(result) {
-              overtimeResult = result;
-              results();
-            }
-          });
-        } else results();
-      }
+      if (now - endedAt >= rules.ending && !panel?.startsWith('clear-')) results();
     }
   }
   sound.music(musicMode());
@@ -847,5 +1010,17 @@ requestAnimationFrame(frame);
 const overtimePreview = new URLSearchParams(location.search).get('test-overtime');
 if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) &&
     ['handoff','mecha','final'].includes(overtimePreview)) {
-  openOvertime(sound, undefined, overtimePreview);
+  overtimeSession = openOvertime(sound, undefined, overtimePreview);
+}
+
+if (clearPreview === 'normal') {
+  start();
+  overtimeEnabled = false;
+  tutorialCar = undefined;
+  game.normalCount = game.plannedCount;
+  game.clock = game.shiftTime - 750;
+} else if (clearPreview === 'overtime') {
+  showPanel('preview-final-clear', '最終組立のクリア画面を試す',
+    '<p>5工程を組付け済みです。最後の6コマンドを入力してください。</p>',
+    [['previewFinalClear','最後の工程を始める'], ['home','ホーム']]);
 }

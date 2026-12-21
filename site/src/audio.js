@@ -1,4 +1,4 @@
-import { assets } from './config.js?v=7548ac36792e';
+import { assets } from './config.js?v=a0bf6ecabbb9';
 
 const musicLevel = .42;
 const difficultyFade = .18;
@@ -61,7 +61,7 @@ export class Sound {
       this.overtimeBus.gain.value = overtimeLevel;
       this.overtimeBus.connect(this.musicBus);
     }
-    if (fromGesture && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+    if (fromGesture && !this.overtimePaused && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
     if (fromGesture) window.speechSynthesis?.getVoices();
     if (!this.preloading) {
       this.preloading = true;
@@ -153,6 +153,7 @@ export class Sound {
     gain.setTargetAtTime(overtimeLevel, now + duration, .09);
   }
   pauseOvertime(paused) {
+    this.overtimePaused = paused;
     if (!this.ctx) return;
     const operation = paused ? this.ctx.suspend() : this.ctx.resume();
     operation.catch(() => {});
@@ -168,7 +169,7 @@ export class Sound {
     this.jingleSource?.stop();
     this.jingleSource = null;
   }
-  jingle(mode) {
+  jingle(mode, maxSeconds = Infinity, fadeOut = .18) {
     if (!this.ctx) return;
     const epoch = this.jingleEpoch;
     this.jingleChain = this.jingleChain.then(async () => {
@@ -188,7 +189,12 @@ export class Sound {
           if (this.jingleSource === source) this.jingleSource = null;
           resolve();
         };
-        source.start();
+        if (buffer.duration > maxSeconds) {
+          const end = this.ctx.currentTime + maxSeconds;
+          gain.gain.setValueAtTime(gain.gain.value, end - Math.min(fadeOut, maxSeconds));
+          gain.gain.linearRampToValueAtTime(0, end);
+        }
+        source.start(0, 0, Math.min(buffer.duration, maxSeconds));
       });
     });
   }
@@ -211,7 +217,7 @@ export class Sound {
     }
     source.stop(now + fade);
   }
-  music(mode, restart = false) {
+  music(mode, restart = false, fadeIn = 0) {
     if (!this.ctx) return;
     const volume = this.settings.bgm / 100 * musicLevel;
     if (volume !== this.musicVolume) {
@@ -251,7 +257,7 @@ export class Sound {
       const duration = buffer.duration;
       const offset = (this.offsets.get(mode) ?? 0) % duration;
       gain.gain.setValueAtTime(0, startAt);
-      gain.gain.linearRampToValueAtTime(1, startAt + (fade || .014));
+      gain.gain.linearRampToValueAtTime(1, startAt + (fadeIn || fade || .014));
       source.connect(gain).connect(overtime ? this.overtimeBus : this.musicBus);
       const track = { source, gain, mode, startAt, offset, duration };
       source.onended = () => {

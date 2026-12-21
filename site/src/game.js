@@ -1,5 +1,5 @@
-import { conveyor, crossing, bodyEdges, spacing } from './conveyor.js?v=7548ac36792e';
-import { rules, minimumTaktOptions, normalizeMinimumTakt, tractors, tools, relief, normalWeights, bonusWeights } from './config.js?v=7548ac36792e';
+import { conveyor, crossing, bodyEdges, spacing } from './conveyor.js?v=a0bf6ecabbb9';
+import { rules, minimumTaktOptions, normalizeMinimumTakt, tractors, tools, relief, normalWeights, bonusWeights } from './config.js?v=a0bf6ecabbb9';
 
 export function weighted(weights, random) {
   let pick = random() * weights.reduce((sum, weight) => sum + weight, 0);
@@ -40,20 +40,25 @@ function expectedSwitches(firstSerial, key) {
 // vehicle-to-vehicle spacing for the rest of the planned shift.
 const longestPitch = Math.max(...tractors.flatMap(lead =>
   tractors.map(follow => spacing(lead.id, follow.id))));
-const productionPlans = new Map(minimumTaktOptions.map(minimum => {
-  let count = 0;
-  let remaining = rules.shiftTime;
-  while (true) {
-    const duration = normalTakt(count, minimum) * (count === 0 ? 1 : longestPitch / crossing);
-    if (duration > remaining) return [minimum, count];
-    remaining -= duration;
-    count++;
-  }
-}));
+const productionPlans = new Map([5, 8].map(minutes => [
+  minutes,
+  new Map(minimumTaktOptions.map(minimum => {
+    let count = 0;
+    let remaining = minutes * 60_000;
+    while (true) {
+      const duration = normalTakt(count, minimum) * (count === 0 ? 1 : longestPitch / crossing);
+      if (duration > remaining) return [minimum, count];
+      remaining -= duration;
+      count++;
+    }
+  }))
+]));
 
 export class Game {
   constructor(settings, random = Math.random, emit = () => {}) {
     this.settings = settings;
+    this.shiftMinutes = settings.shiftMinutes === 5 ? 5 : 8;
+    this.shiftTime = this.shiftMinutes * 60_000;
     this.random = random;
     this.emit = emit;
     this.life = rules.lives;
@@ -68,10 +73,10 @@ export class Game {
     this.nextNormal();
   }
 
-  get plannedCount() { return productionPlans.get(normalizeMinimumTakt(this.settings.minimum)); }
+  get plannedCount() { return productionPlans.get(this.shiftMinutes).get(normalizeMinimumTakt(this.settings.minimum)); }
   get productionRate() { return this.productionCount / this.plannedCount * 100; }
   get productionCount() { return this.normalCount + this.bonusCount; }
-  get remainingTime() { return Math.max(0, rules.shiftTime - (this.clock - this.adjustmentTime)); }
+  get remainingTime() { return Math.max(0, this.shiftTime - (this.clock - this.adjustmentTime)); }
   get planReached() { return this.productionCount >= this.plannedCount; }
   get score() { return this.normalPoints + this.bonusPoints; }
   get normalTravel() { return this.lineDistance - this.car.anchor + conveyor.right; }
@@ -190,6 +195,7 @@ export class Game {
       if (!exited && this.support === 1) this.supportScene.finishedAt = this.clock;
       if (!exited && !this.car.done) {
         this.car.missed = true;
+        this.car.missedAt = this.clock;
         if (this.rookieScene?.car === this.car) this.rookieScene.missedAt = this.clock;
         this.missedCars++;
         this.streak = 0;
@@ -239,9 +245,9 @@ export class Game {
       }
     }
     if (!this.over && this.remainingTime < 1e-7) {
-      this.clock = rules.shiftTime + this.adjustmentTime;
+      this.clock = this.shiftTime + this.adjustmentTime;
       this.timeUp = true;
-      this.over = this.planReached ? '計画台数到達！！ 君も晴れて立派なラインマン💪' : '8分間の作業が終了しました';
+      this.over = this.planReached ? '計画台数到達！！ 君も晴れて立派なラインマン💪' : this.shiftMinutes + '分間の作業が終了しました';
       this.emit('shiftComplete');
     }
   }
