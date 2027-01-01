@@ -1,7 +1,7 @@
-import { assets, rules, inspectorScene } from './config.js?v=a0bf6ecabbb9';
-import { image, rect, circle, polygon, tractor, person } from './art.js?v=a0bf6ecabbb9';
+import { assets, rules, inspectorScene } from './config.js?v=2ba44304a7cf';
+import { image, rect, circle, polygon, tractor, person } from './art.js?v=2ba44304a7cf';
 
-import { conveyor as line, bodyEdges, crossing, tractorGroundY } from './conveyor.js?v=a0bf6ecabbb9';
+import { conveyor as line, bodyEdges, crossing, tractorGroundY } from './conveyor.js?v=2ba44304a7cf';
 
 const { width, height, left, right, beltY, spriteScale } = line;
 const walkingFrames = ['walk0','walkPassing0','walk1','walkPassing1'];

@@ -1,11 +1,13 @@
-import { assets } from './config.js?v=a0bf6ecabbb9';
+import { assets } from './config.js?v=2ba44304a7cf';
 
 const musicLevel = .42;
 const difficultyFade = .18;
-const jingleLevels = { gameOver:1.23, highScore:1.35, overtimeStart:1 };
+const overtimeJingles = { overtimeStart:1, mascotArrival:.72, mechaArrival:.72, finalArrival:.72, specialComplete:.82 };
+const jingleLevels = { gameOver:1.23, highScore:1.35, ...overtimeJingles };
 const playModes = ['play', 'hard'];
-const overtimeLoops = ['overtimeGroove','overtimeMascot','overtimeMecha'];
+const overtimeLoops = ['overtimeGroove','overtimeMascot','overtimeMecha','overtimeFinal'];
 const overtimeLevel = .86;
+const characterCue = key => /^(mascot-|mecha-|mister-challenge$)/.test(key);
 
 const cues = {
   tool0: [170, 340], tool1: [860, 1270], tool2: [460, 630],
@@ -22,23 +24,22 @@ export class Sound {
     this.samples = new Map();
     this.jingleChain = Promise.resolve();
     this.jingleEpoch = 0;
+    this.dialogueQueue = [];
   }
   stopVoice() {
     window.speechSynthesis?.cancel();
-    this.stopOvertimeDialogue();
+    this.stopDialogue();
   }
   silence(active) {
     if (this.silent === active) return;
     this.silent = active;
     if (this.output) this.output.gain.value = active ? 0 : 1;
-    if (active) this.stopVoice();
   }
   speak(line, rate = 1) {
     if (this.silent) return;
     if (!this.settings.voice || !this.settings.characterVolume || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
     const voice = speechSynthesis.getVoices().find(candidate => candidate.localService && candidate.lang.startsWith('ja'));
     if (!voice) return;
-    this.stopVoice();
     const utterance = new SpeechSynthesisUtterance(line);
     utterance.voice = voice;
     utterance.lang = 'ja-JP';
@@ -56,7 +57,12 @@ export class Sound {
       this.output.connect(this.ctx.destination);
       this.musicBus = this.ctx.createGain();
       this.musicBus.gain.value = this.settings.bgm / 100 * musicLevel;
-      this.musicBus.connect(this.output);
+      this.musicDuck = this.ctx.createGain();
+      this.musicBus.connect(this.musicDuck).connect(this.output);
+      this.effectBus = this.ctx.createGain();
+      this.effectBus.connect(this.output);
+      this.characterBus = this.ctx.createGain();
+      this.characterBus.connect(this.ctx.destination);
       this.overtimeBus = this.ctx.createGain();
       this.overtimeBus.gain.value = overtimeLevel;
       this.overtimeBus.connect(this.musicBus);
@@ -79,7 +85,7 @@ export class Sound {
     }
     return this.samples.get(url);
   }
-  tone(hz, time, length, volume, type, output = this.output) {
+  tone(hz, time, length, volume, type, output = this.effectBus) {
     if (!hz || !volume) return;
     const osc = this.ctx.createOscillator(), env = this.ctx.createGain();
     osc.type = type; osc.frequency.value = hz;
@@ -88,19 +94,20 @@ export class Sound {
     osc.connect(env).connect(output); osc.start(time); osc.stop(time + length);
   }
   effect(key) {
-    const character = /^(mascot-|mecha-|mister-challenge$)/.test(key);
-    const level = character ? 'characterVolume' : 'se';
-    if (!this.ctx || !this.settings[level] || this.silent) return;
+    if (characterCue(key)) {
+      this.playDialogue(key);
+      return;
+    }
+    if (!this.ctx || !this.settings.se || this.silent) return;
     const url = assets.sounds[key];
     if (url) {
       this.sample(url).then(buffer => {
-        if (!buffer || !this.settings[level] || this.silent) return;
+        if (!buffer || !this.settings.se || this.silent) return;
         const source = this.ctx.createBufferSource();
         const volume = this.ctx.createGain();
-        volume.gain.value = this.settings[level] / 100 * .60;
+        volume.gain.value = this.settings.se / 100 * .60;
         source.buffer = buffer;
-        if (character) this.duckOvertime(buffer.duration);
-        source.connect(volume).connect(this.output);
+        source.connect(volume).connect(this.effectBus);
         source.start();
       });
     } else if (key === 'inspectorSlap') {
@@ -111,46 +118,65 @@ export class Sound {
         key.startsWith('tool') ? 'square' : 'triangle');
     });
   }
-  playOvertimeDialogue(key) {
-    if (!this.ctx || !this.settings.voice || !this.settings.characterVolume || this.silent) return;
-    const request = {};
-    this.dialogueRequest = request;
-    this.sample(assets.sounds[key]).then(buffer => {
-      if (this.dialogueRequest !== request || !buffer || this.silent ||
-          !this.settings.voice || !this.settings.characterVolume) return;
+  playDialogue(...keys) {
+    if (!this.ctx || !this.settings.characterVolume) return;
+    for (const key of keys) {
+      if (this.settings.voice || characterCue(key)) this.dialogueQueue.push(key);
+    }
+    if (!this.dialogueRequest && this.dialogueQueue.length) {
+      const request = {};
+      this.dialogueRequest = request;
+      this.advanceDialogue(request);
+    }
+  }
+  async advanceDialogue(request) {
+    this.dialogueKey = undefined;
+    while (this.dialogueRequest === request && this.dialogueQueue.length) {
+      const key = this.dialogueQueue.shift();
+      if (!this.settings.voice && !characterCue(key)) continue;
+      const buffer = await this.sample(assets.sounds[key]);
+      if (this.dialogueRequest !== request) return;
+      if (!buffer || !this.settings.characterVolume) continue;
       const source = this.ctx.createBufferSource();
       const volume = this.ctx.createGain();
-      volume.gain.value = this.settings.characterVolume / 100 * .48;
+      volume.gain.value = this.settings.characterVolume / 100 * .60;
       source.buffer = buffer;
-      source.connect(volume).connect(this.output);
+      source.connect(volume).connect(this.characterBus);
       this.dialogueSource = source;
+      this.dialogueKey = key;
       source.onended = () => {
+        source.disconnect();
+        volume.disconnect();
         if (this.dialogueSource !== source) return;
         this.dialogueSource = undefined;
-        this.dialogueRequest = undefined;
+        this.advanceDialogue(request);
       };
-      this.duckOvertime(buffer.duration);
+      this.duckForDialogue(true);
       source.start();
-    });
+      return;
+    }
+    if (this.dialogueRequest === request) {
+      this.dialogueRequest = undefined;
+      this.duckForDialogue(false);
+    }
   }
-  stopOvertimeDialogue() {
+  stopDialogue() {
+    this.dialogueQueue.length = 0;
     this.dialogueRequest = undefined;
+    this.dialogueKey = undefined;
     const source = this.dialogueSource;
-    if (!source) return;
     this.dialogueSource = undefined;
-    source.stop();
-    const now = this.ctx.currentTime;
-    const gain = this.overtimeBus.gain;
-    gain.cancelScheduledValues(now);
-    gain.setTargetAtTime(overtimeLevel, now, .09);
+    source?.stop();
+    this.duckForDialogue(false);
   }
-  duckOvertime(duration) {
-    if (!this.overtimeBus) return;
-    const gain = this.overtimeBus.gain;
+  duckForDialogue(active) {
+    if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    gain.cancelScheduledValues(now);
-    gain.setTargetAtTime(overtimeLevel * .45, now, .018);
-    gain.setTargetAtTime(overtimeLevel, now + duration, .09);
+    const time = active ? .015 : .10;
+    for (const [gain, level] of [[this.musicDuck.gain, .32], [this.effectBus.gain, .55]]) {
+      gain.cancelScheduledValues(now);
+      gain.setTargetAtTime(active ? level : 1, now, time);
+    }
   }
   pauseOvertime(paused) {
     this.overtimePaused = paused;
@@ -181,7 +207,7 @@ export class Sound {
         source.buffer = buffer;
         const gain = this.ctx.createGain();
         gain.gain.value = jingleLevels[mode];
-        source.connect(gain).connect(mode === 'overtimeStart' ? this.overtimeBus : this.musicBus);
+        source.connect(gain).connect(Object.hasOwn(overtimeJingles, mode) ? this.overtimeBus : this.musicBus);
         this.jingleSource = source;
         source.onended = () => {
           source.disconnect();
@@ -197,6 +223,7 @@ export class Sound {
         source.start(0, 0, Math.min(buffer.duration, maxSeconds));
       });
     });
+    return this.jingleChain;
   }
   stopTrack(fade = 0) {
     const now = this.ctx.currentTime;

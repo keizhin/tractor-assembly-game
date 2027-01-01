@@ -1,37 +1,40 @@
-import { assets, rules, tractors, tools } from './config.js?v=a0bf6ecabbb9';
-import { conveyor, crossing, tractorGroundY } from './conveyor.js?v=a0bf6ecabbb9';
-import { lineLayer, paintConveyor, paintFactory, playerToolPoses, playerWorkOffset, returnToWork, workerGroundY, workerScale } from './line.js?v=a0bf6ecabbb9';
-import { decodeArt, toolButton, toolIcon, toolStep, placeSpeechBubble, tractorSprite, workerSprite } from './art.js?v=a0bf6ecabbb9';
-import { openFinalAssembly } from './overtime-final.js?v=a0bf6ecabbb9';
+import { assets, rules, tractors, tools, voiceCaptions } from './config.js?v=2ba44304a7cf';
+import { conveyor, crossing, tractorGroundY } from './conveyor.js?v=2ba44304a7cf';
+import { lineLayer, paintConveyor, paintFactory, playerToolPoses, playerWorkOffset, returnToWork, workerGroundY, workerScale } from './line.js?v=2ba44304a7cf';
+import { decodeArt, toolButton, toolIcon, toolStep, placeSpeechBubble, tractorSprite, workerSprite } from './art.js?v=2ba44304a7cf';
+import { finalSetCount, finalSetTime, openFinalAssembly } from './overtime-final.js?v=2ba44304a7cf';
 
 const scene = [
   { at:2200, phase:'goto', line:'後藤「次はちびっこ便、行こうか！」' },
   { at:3200, phase:'arrival', line:'前田「えっ、もう来た！」' },
-  { at:4300, phase:'ready', line:'マスコット1台目' }
+  { at:4300, phase:'ready', line:'ちびトラ1台目' }
 ];
 
 const chats = {
   ready: [
-    { speaker:'maeda', text:'先輩、そろそろあの時間です。準備、できてますか？', duration:3300 },
-    { speaker:'goto', text:'とうとう来るか。よし、迎える準備だ', duration:2800 }
+    { speaker:'maeda', key:'maeda-ready', duration:3300 },
+    { speaker:'goto', key:'goto-ready', duration:2800 }
   ],
   lamp: [
-    { speaker:'maeda', text:'入口のランプ、つきました！', duration:1800 },
-    { speaker:'goto', text:'よし。最後の一台、送り出そう', duration:2700 }
+    { speaker:'maeda', key:'maeda-lamp', duration:1800 },
+    { speaker:'goto', key:'goto-lamp', duration:2700 }
   ]
 };
 
 const workerWalk = ['walk0','walkPassing0','walk1','walkPassing1'];
 const introDuration = 4000;
 const introFade = .45;
-const normalDuration = 30000;
+const normalDuration = 24000;
 const mascotDuration = 30000;
 const mechaDuration = 30000;
+const mechaStart = normalDuration + mascotDuration;
+const finalStart = mechaStart + mechaDuration;
+const overtimeDuration = finalStart + finalSetTime * finalSetCount;
 const mechaTakt = 2000;
 const mechaModels = [
-  { character:'slugger', name:'スラッガー', entry:'まっすぐ！', done:'ぴったり！', entryLength:740, light:'tie' },
-  { character:'narrow', name:'ナロー', entry:'すいっと！', done:'決まりっ！', entryLength:800, light:'tie' },
-  { character:'mr', name:'アグリロボ', entry:'準備よし', done:'確認よし', entryLength:1000, light:'visor' }
+  { character:'slugger', name:'スラッガー', entry:'まっすぐ！', done:'ぴったり！', light:'tie' },
+  { character:'narrow', name:'ナロー', entry:'すいっと！', done:'決まりっ！', light:'tie' },
+  { character:'mr', name:'アグリロボ', entry:'準備よし', done:'確認よし', light:'visor' }
 ];
 const exitDuration = 220;
 const entryDuration = 180;
@@ -57,7 +60,7 @@ export function openOvertime(sound, run, rehearsal) {
       <button class="hud-icon" data-action="pause" aria-label="一時停止" title="一時停止 (Esc)">Ⅱ</button>
       <div class="hud-cell production-counts overtime-counts">
         <div><span>生産台数</span><strong><span id="overtime-count">0</span><small>台</small></strong></div>
-        <div><span>マスコット完成</span><strong><span id="overtime-mascot-count">0</span><small>台</small></strong></div>
+        <div><span>ちびトラ完成</span><strong><span id="overtime-mascot-count">0</span><small>台</small></strong></div>
         <div><span>メカ娘完成</span><strong><span id="overtime-mecha-count">0</span><small>台</small></strong></div>
         <div><span>最終組立</span><strong id="overtime-parts">0 / 6</strong></div>
       </div>
@@ -93,11 +96,11 @@ export function openOvertime(sound, run, rehearsal) {
         <div class="sequence overtime-mecha-order" aria-label="メカ娘の必要工具"></div>
         <progress max="${mechaTakt}" value="0" aria-label="タクト残り時間"></progress>
       </div>
-      <img class="overtime-mascot" src="${assets.mascots.koron.open}" alt="マスコットトラクター" hidden>
+      <img class="overtime-mascot" src="${assets.mascots.koron.open}" alt="ちびトラ" hidden>
       <span class="overtime-entrance-light" aria-hidden="true"></span>
       <p class="overtime-chat actor-speech" role="status" hidden></p>
       <div class="progress overtime-line-progress" role="progressbar" aria-label="搬送位置" aria-valuenow="0" hidden><i></i></div>
-      <p class="notice overtime-caption" role="status" aria-live="polite">${rehearsal === 'final' ? 'ミスターMの登場から最終組立を試遊できます。' : rehearsal === 'mecha' ? 'マスコット区間の終盤からメカ娘区間を試遊できます。' : 'マスコットへの切り替えを試遊できます。'}</p>
+      <p class="notice overtime-caption" role="status" aria-live="polite">${rehearsal === 'final' ? 'ミスターMの登場から最終組立を試遊できます。' : rehearsal === 'mecha' ? 'ちびトラ区間の終盤からメカ娘区間を試遊できます。' : 'ちびトラへの切り替えを試遊できます。'}</p>
     </div>
     <footer class="controls">
       <div class="toolbox overtime-inputs" hidden></div>
@@ -162,37 +165,33 @@ export function openOvertime(sound, run, rehearsal) {
   const isStopped = () => paused || document.hidden;
   let lineTime = 0, carTime = 0, command = 0, completed = 0, mascotCompleted = 0;
   let model, pendingModel, playerWork, sideWork, lineReturn;
+  let carStart = 0;
   let linePlayerX = conveyor.right - playerWorkOffset;
   let chat, firstChatAt;
-  let lastInputAt = -Infinity;
-  let heldTools = 0, warningAt = -Infinity, warned = false;
+  let warned = false;
   const shownChats = new Set();
   let mascotRound = 0, mascotTool;
   const mascotDeck = [];
-  let mascotTime = 0, phaseAt = 0, mascotIndex = 0, voiceUntil = 0;
+  let mascotTime = 0, phaseAt = 0, mascotIndex = 0;
   let mechaTime = 0, mechaSlot = -1, mechaStep = 0, mechaCompleted = 0, mascotExitX = 0;
-  let pendingMechaVoice;
   let finalAssembly;
-  const voiceQueue = [];
-  const heard = new Set();
   const mascotModel = () => mascotModels[mascotIndex];
   let mechaCommands = [];
   const mechaModel = () => mechaModels[mechaSlot % mechaModels.length];
   const progress = (time, duration) => Math.max(0, Math.min(1, time / duration));
-  const cleanUp = () => {
+  const cleanUp = (keepScene = false) => {
     cancelAnimationFrame(frameId);
-    finalAssembly?.close();
+    finalAssembly?.close(keepScene);
     clearChat();
     sound.stopJingles();
     sound.music('quiet');
     document.removeEventListener('visibilitychange', onVisibility);
     sound.pauseOvertime(false);
-    preview.remove();
+    if (!keepScene) preview.remove();
   };
   const resetFrame = () => { last = undefined; };
   const onVisibility = () => {
     resetFrame();
-    if (document.hidden) sound.stopOvertimeDialogue();
     sound.pauseOvertime(isStopped());
   };
   function music(mode, fadeIn = 0) {
@@ -200,7 +199,7 @@ export function openOvertime(sound, run, rehearsal) {
     sound.music(mode, false, fadeIn);
   }
   const drawClock = elapsed => {
-    const seconds = Math.max(0, Math.ceil((120000 - elapsed) / 1000));
+    const seconds = Math.max(0, Math.ceil((overtimeDuration - elapsed) / 1000));
     byId('clock').textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
   };
   const drawCount = () => {
@@ -226,20 +225,29 @@ export function openOvertime(sound, run, rehearsal) {
     const box = actor.getBoundingClientRect();
     const obstacles = Array.from(floor.querySelectorAll('.overtime-car:not([hidden]), .overtime-mascot:not([hidden]), .overtime-final-tractor:not([hidden])'),
       element => element.getBoundingClientRect());
+    const workerClearance = 16;
+    for (const worker of [maeda, goto]) {
+      const workerBox = worker.getBoundingClientRect();
+      obstacles.push({
+        top: workerBox.top - workerClearance,
+        right: workerBox.right + workerClearance,
+        bottom: workerBox.bottom,
+        left: workerBox.left - workerClearance,
+      });
+    }
     placeSpeechBubble(floor, chatCaption, (box.left + box.width / 2 - stage.left) / stage.width * 100,
-      (box.top + box.height * .14 - stage.top) / stage.height * 100, obstacles);
+      (box.top + box.height * .04 - stage.top) / stage.height * 100, obstacles, workerClearance + 12);
   }
 
   function showChatLine() {
     const cue = chats[chat.kind][chat.index];
     chat.until = lineTime + cue.duration;
     floor.dataset.chatSpeaker = cue.speaker;
-    chatCaption.textContent = (cue.speaker === 'maeda' ? '前田' : '後藤') + '「' + cue.text + '」';
+    const [name, line] = voiceCaptions[cue.key];
+    chatCaption.textContent = name + '「' + line + '」';
     chatCaption.hidden = false;
     positionChat(cue.speaker === 'maeda' ? maeda : goto);
-    if (!heldTools && lineTime - lastInputAt >= 190 && lineTime - warningAt >= 300) {
-      sound.playOvertimeDialogue(cue.speaker + '-' + chat.kind);
-    }
+    sound.playDialogue(cue.key);
   }
 
   function startChat(kind) {
@@ -251,7 +259,7 @@ export function openOvertime(sound, run, rehearsal) {
   }
 
   function clearChat() {
-    sound.stopOvertimeDialogue();
+
     chat = undefined;
     chatCaption.hidden = true;
     delete floor.dataset.chatSpeaker;
@@ -259,7 +267,7 @@ export function openOvertime(sound, run, rehearsal) {
 
   function advanceChat() {
     if (!chat || lineTime < chat.until) return;
-    sound.stopOvertimeDialogue();
+
     chat.index++;
     if (chat.index < chats[chat.kind].length) showChatLine();
     else clearChat();
@@ -271,7 +279,7 @@ export function openOvertime(sound, run, rehearsal) {
     warned = false;
     playerWork = undefined;
     model = pendingModel ?? drawModel();
-    pendingModel = lineTime + run.takt - carTime < normalDuration ? drawModel() : undefined;
+    pendingModel = carStart + 2 * run.takt <= normalDuration ? drawModel() : undefined;
     const upcoming = byId('next-sequence');
     if (pendingModel) {
       upcoming.replaceChildren(...pendingModel.commands.map(id => {
@@ -303,8 +311,7 @@ export function openOvertime(sound, run, rehearsal) {
       return;
     }
     if (floor.dataset.phase !== 'working' || command >= model.commands.length) return;
-    lastInputAt = lineTime;
-    sound.stopOvertimeDialogue();
+
     if (id !== model.commands[command] || gesture !== tools[id].gesture) {
       command = 0;
       sound.effect('miss');
@@ -357,7 +364,7 @@ export function openOvertime(sound, run, rehearsal) {
     const dt = last === undefined || isStopped() ? 0 : Math.min(50, now - last);
     last = now;
     lineTime = Math.min(normalDuration, lineTime + dt);
-    carTime += dt;
+    carTime = lineTime - carStart;
     drawClock(lineTime);
     const position = progress(carTime, run.takt);
     drawLineWorkers(position);
@@ -367,8 +374,7 @@ export function openOvertime(sound, run, rehearsal) {
     if (!warned && command < model.commands.length && carTime >= run.takt * rules.warning) {
       warned = true;
       warningZone.classList.add('alarm', 'lit');
-      warningAt = lineTime;
-      sound.stopOvertimeDialogue();
+
       sound.effect('warning');
     }
     advanceChat();
@@ -379,12 +385,12 @@ export function openOvertime(sound, run, rehearsal) {
     if (carTime >= run.takt) {
       if (command < model.commands.length) {
         lineReturn = { x:linePlayerX, at:lineTime };
-        sound.stopOvertimeDialogue();
-        warningAt = lineTime;
+
         sound.effect('miss');
       }
-      carTime -= run.takt;
-      if (lineTime < normalDuration) nextCar();
+      carStart += run.takt;
+      carTime = lineTime - carStart;
+      if (pendingModel) nextCar();
       if (lineTime >= 18000 && lineTime <= 25000) startChat('lamp');
     }
     if (lineTime >= normalDuration) {
@@ -414,13 +420,11 @@ export function openOvertime(sound, run, rehearsal) {
     placeWorker(maeda, 'upstream', 0, '');
     placeWorker(goto, 'downstream', 0, '');
     mascotIndex = mascotCompleted = 0;
-    mascotTime = phaseAt = voiceUntil = 0;
-    voiceQueue.length = 0;
-    heard.clear();
+    mascotTime = phaseAt = 0;
+
     prepareMascot();
     frameId = requestAnimationFrame(paint);
   }
-
 
   function placeWorker(actor, role, retreat, pose) {
     const station = actor.parentElement;
@@ -455,14 +459,16 @@ export function openOvertime(sound, run, rehearsal) {
         floor.dataset.chatSpeaker = speaker;
       } else delete floor.dataset.chatSpeaker;
       caption.textContent = speaker ? '' : cue.line;
-      if (cue.phase === 'arrival') {
-        sound.effect('mascot-koron-entry');
-        heard.add('mascot-koron-entry');
+      if (cue.phase === 'goto') {
+        sound.jingle('mascotArrival', (scene.at(-1).at - cue.at) / 1000);
+        sound.playDialogue('goto-handoff', 'maeda-arrival');
       }
+      if (cue.phase === 'arrival') voiceMascot('entry');
       if (cue.phase === 'ready') {
-        music('overtimeMascot');
-        drawClock(30000);
-        byId('phase').textContent = 'マスコット区間';
+        sound.stopJingles();
+        music('overtimeMascot', .12);
+        drawClock(normalDuration);
+        byId('phase').textContent = 'ちびトラ区間';
         readyMascot();
       }
     }
@@ -528,11 +534,8 @@ export function openOvertime(sound, run, rehearsal) {
     caption.textContent = mascotModel().name + ' ／ ' + mascotTool.name + 'を' + action + '！';
   }
 
-  function queueVoice(cue) {
-    const key = 'mascot-' + mascotModel().art + '-' + cue;
-    if (heard.has(key)) return;
-    heard.add(key);
-    voiceQueue.push(key);
+  function voiceMascot(cue) {
+    sound.playDialogue('mascot-' + mascotModel().art + '-' + cue);
   }
 
   function advanceMascots(now) {
@@ -541,16 +544,12 @@ export function openOvertime(sound, run, rehearsal) {
     mascotTime = Math.min(mascotDuration, mascotTime + dt);
     drawClock(normalDuration + mascotTime);
     if (mascotTime >= mascotDuration - 500 && mascotTime < mascotDuration) {
-      byId('phase').textContent = 'マスコット区間 ／ 次は3コマンド';
+      byId('phase').textContent = 'ちびトラ区間 ／ 次は3コマンド';
       floor.classList.add('mecha-next');
     }
     if (mascotTime >= mascotDuration) {
       beginMecha();
       return;
-    }
-    if (voiceQueue.length && mascotTime >= voiceUntil && mascotTime < mascotDuration - 1000) {
-      sound.effect(voiceQueue.shift());
-      voiceUntil = mascotTime + 1000;
     }
     const age = mascotTime - phaseAt;
     if (floor.dataset.phase === 'mascot-exit') {
@@ -562,7 +561,7 @@ export function openOvertime(sound, run, rehearsal) {
         floor.dataset.phase = 'mascot-entry';
         mascot.style.left = (reducedMotion.matches ? 50 : sideEntryX) + '%';
         phaseAt += exitDuration;
-        queueVoice('entry');
+        voiceMascot('entry');
       }
     }
     if (floor.dataset.phase === 'mascot-entry') {
@@ -615,7 +614,11 @@ export function openOvertime(sound, run, rehearsal) {
 
   function beginMecha() {
     sideWork = undefined;
-    music('overtimeMecha');
+    music('quiet');
+    const jingle = sound.jingle('mechaArrival', 1.5);
+    Promise.resolve(jingle).then(() => {
+      if (preview.isConnected && floor.dataset.phase === 'mecha') music('overtimeMecha', .12);
+    });
     mascotExitX = Number.parseFloat(mascot.style.left) || 50;
     mascot.hidden = reducedMotion.matches || floor.dataset.phase === 'mascot-entry';
     controls.hidden = false;
@@ -626,11 +629,11 @@ export function openOvertime(sound, run, rehearsal) {
     byId('takt').textContent = '2秒';
     byId('status').textContent = '受付中';
     lineOrder.hidden = true;
-    drawClock(60000);
+    drawClock(mechaStart);
     mechaTime = 0;
     mechaSlot = -1;
     mechaCompleted = 0;
-    pendingMechaVoice = undefined;
+
     nextMecha(0);
     drawMechaTravel();
     sound.effect('heal');
@@ -660,11 +663,7 @@ export function openOvertime(sound, run, rehearsal) {
     const dt = last === undefined || isStopped() ? 0 : Math.max(0, now - last);
     last = Math.max(last ?? now, now);
     mechaTime = Math.min(mechaDuration, mechaTime + dt);
-    drawClock(normalDuration + mascotDuration + mechaTime);
-    if (pendingMechaVoice && mechaTime >= pendingMechaVoice.at) {
-      sound.effect(pendingMechaVoice.key);
-      pendingMechaVoice = undefined;
-    }
+    drawClock(mechaStart + mechaTime);
     if (mechaTime >= mechaDuration) {
       beginFinal();
       return false;
@@ -697,9 +696,9 @@ export function openOvertime(sound, run, rehearsal) {
       if (mechaStep === sequence.length) {
         mechaCompleted++;
         drawCount();
-        const { character, entryLength } = mechaModel();
+        const { character } = mechaModel();
         activeActor.classList.add('assembled');
-        pendingMechaVoice = { at:mechaSlot * mechaTakt + entryLength, key:'mecha-' + character + '-done' };
+        sound.playDialogue('mecha-' + character + '-done');
         sound.effect('success');
       }
     }
@@ -707,8 +706,10 @@ export function openOvertime(sound, run, rehearsal) {
   }
 
   function finishOvertime() {
-    cleanUp();
-    run.onFinish({ completed, mascotCompleted, mechaCompleted, finalParts:finalAssembly?.parts ?? 0 });
+    const finalParts = finalAssembly?.parts ?? 0;
+    const complete = finalParts === finalSetCount;
+    cleanUp(complete);
+    run.onFinish({ completed, mascotCompleted, mechaCompleted, finalParts }, complete ? preview : undefined);
   }
 
   function beginFinal() {
@@ -717,6 +718,7 @@ export function openOvertime(sound, run, rehearsal) {
     placeWorker(maeda, 'upstream', 1, '');
     placeWorker(goto, 'downstream', 1, '');
     music('quiet');
+    sound.stopJingles();
     cancelAnimationFrame(frameId);
     finalAssembly?.close();
     controls.hidden = mechaHud.hidden = true;
@@ -730,8 +732,15 @@ export function openOvertime(sound, run, rehearsal) {
       floor, controls, hud:mechaHud, order:mechaOrder, meter:mechaClock,
       readout:byId('phase'), caption, previousCar:previousActor, sound, isStopped,
       previewFinal:run?.previewFinal,
+      onIntro(seconds) {
+        sound.jingle('finalArrival', seconds);
+      },
+      onWorkStart() {
+        sound.stopJingles();
+        music('overtimeFinal', .12);
+      },
       onProgress(time, parts) {
-        drawClock(90000 + time);
+        drawClock(finalStart + time);
         byId('parts').textContent = parts + ' / 6';
       },
       onSpeech(line, actor) {
@@ -745,6 +754,8 @@ export function openOvertime(sound, run, rehearsal) {
         drawSidePlayer(50 - playerWorkOffset / conveyor.width * 100, time, toolId);
       },
       onOutcome() {
+        music('quiet');
+        sound.stopJingles();
         player.parentElement.hidden = true;
       },
       onFinish() {
@@ -765,12 +776,12 @@ export function openOvertime(sound, run, rehearsal) {
     mascot.hidden = false;
     mascotTime = 27000;
     mascotIndex = mascotCompleted = 0;
-    voiceQueue.length = 0;
-    heard.clear();
+
     prepareMascot();
     mascot.style.left = '50%';
-    byId('phase').textContent = 'マスコット区間';
-    drawClock(57000);
+    byId('phase').textContent = 'ちびトラ区間';
+    drawClock(normalDuration + mascotTime);
+    voiceMascot('entry');
     readyMascot();
     music('overtimeMascot');
     frameId = requestAnimationFrame(advanceMascots);
@@ -789,7 +800,7 @@ export function openOvertime(sound, run, rehearsal) {
       return;
     }
     byId('phase').textContent = '残業ライン';
-    drawClock(30000);
+    drawClock(normalDuration);
     beginHandoff();
   });
   const inputToken = () => finalAssembly ? finalAssembly.token :
@@ -801,11 +812,6 @@ export function openOvertime(sound, run, rehearsal) {
     let pressedSlot;
     button.addEventListener('pointerdown', event => {
       if (isStopped()) return;
-      if (floor.dataset.phase === 'working') {
-        if (origin === undefined) heldTools++;
-        lastInputAt = lineTime;
-        sound.stopOvertimeDialogue();
-      }
       origin = event.clientY;
       pressedSlot = inputToken();
       button.setPointerCapture(event.pointerId);
@@ -814,12 +820,12 @@ export function openOvertime(sound, run, rehearsal) {
       if (origin === undefined) return;
       const gesture = origin - event.clientY >= 25 ? 'flickUp' : 'tap';
       origin = undefined;
-      if (floor.dataset.phase === 'working') heldTools = Math.max(0, heldTools - 1);
+
       if (pressedSlot !== inputToken()) return;
       input(id, gesture);
     });
     button.addEventListener('lostpointercapture', () => {
-      if (origin !== undefined && floor.dataset.phase === 'working') heldTools = Math.max(0, heldTools - 1);
+
       origin = undefined;
     });
     button.addEventListener('click', event => {
@@ -891,7 +897,7 @@ export function openOvertime(sound, run, rehearsal) {
     caption.textContent = '組立完了　' + mascotCompleted + ' 台';
     sound.effect('tool' + id);
     sound.effect('success');
-    queueVoice('done');
+    voiceMascot('done');
   }
   return {
     close:cleanUp,
@@ -899,10 +905,6 @@ export function openOvertime(sound, run, rehearsal) {
       paused = value;
       resetFrame();
       finalAssembly?.resetFrame();
-      if (value) {
-        heldTools = 0;
-        sound.stopVoice();
-      }
       sound.pauseOvertime(isStopped());
       if (!value) preview.querySelector('[data-action="pause"]').focus();
     }

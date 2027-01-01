@@ -1,7 +1,7 @@
-import { conveyor } from './conveyor.js?v=a0bf6ecabbb9';
-import { misterGroundY, misterFrameSize, misterFrameFoot } from './line.js?v=a0bf6ecabbb9';
-import { assets, tools } from './config.js?v=a0bf6ecabbb9';
-import { toolStep } from './art.js?v=a0bf6ecabbb9';
+import { conveyor } from './conveyor.js?v=2ba44304a7cf';
+import { misterGroundY, misterFrameSize, misterFrameFoot } from './line.js?v=2ba44304a7cf';
+import { assets, tools } from './config.js?v=2ba44304a7cf';
+import { toolStep } from './art.js?v=2ba44304a7cf';
 
 export const finalSetTime = 5000;
 export const finalSetCount = 6;
@@ -57,7 +57,7 @@ export class FinalAssembly {
   }
 }
 
-export function openFinalAssembly({ floor, controls, hud, order, meter, readout, caption, previousCar, sound, isStopped, previewFinal = false, onProgress, onSpeech, onWorkFrame, onOutcome, onFinish }) {
+export function openFinalAssembly({ floor, controls, hud, order, meter, readout, caption, previousCar, sound, isStopped, previewFinal = false, onIntro, onWorkStart, onProgress, onSpeech, onWorkFrame, onOutcome, onFinish }) {
   const tractor = assets.finalTractor;
   const assembly = new FinalAssembly();
   const actor = document.createElement('img');
@@ -132,6 +132,7 @@ export function openFinalAssembly({ floor, controls, hud, order, meter, readout,
 
   function startWork(now) {
     stage = 'work';
+    onWorkStart();
     onSpeech('');
     elapsed = previewFinal ? finalTime - finalSetTime : 0;
     onWorkFrame(elapsed);
@@ -183,13 +184,13 @@ export function openFinalAssembly({ floor, controls, hud, order, meter, readout,
 
   function showOutcome() {
     stage = 'outcome';
-    onOutcome();
+    const complete = assembly.parts === finalSetCount;
+    onOutcome(complete);
     elapsed = 0;
     floor.dataset.phase = 'final-outcome';
     onProgress(finalTime, assembly.parts);
     controls.hidden = true;
     meter.hidden = true;
-    const complete = assembly.parts === finalSetCount;
     status.textContent = '組付け済み ' + assembly.parts + ' / 6';
     caption.textContent = complete ? '最終組立 完成！' : '最終組立終了　組付け済み ' + assembly.parts + ' / 6';
     if (complete) {
@@ -226,6 +227,7 @@ export function openFinalAssembly({ floor, controls, hud, order, meter, readout,
 
   function resetFrame() { last = undefined; }
   document.addEventListener('visibilitychange', resetFrame);
+  if (!previewFinal) onIntro(acceptAt / 1000);
   if (previewFinal) {
     assembly.parts = finalSetCount - 1;
     for (const layer of parts.slice(0, assembly.parts)) {
@@ -259,9 +261,10 @@ export function openFinalAssembly({ floor, controls, hud, order, meter, readout,
       }
       showOrder();
     },
-    close() {
+    close(keepScene = false) {
       cancelAnimationFrame(frame);
       document.removeEventListener('visibilitychange', resetFrame);
+      if (keepScene) return;
       actor.remove();
       work.remove();
       status.remove();
