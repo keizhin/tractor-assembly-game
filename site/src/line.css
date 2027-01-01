@@ -930,10 +930,6 @@
 .relief-speech { top:24%; border-color:#ffdd88; }
 #overtime-preview .overtime-chat { inset:35% auto auto clamp(18%, var(--speech-x, 50%), 82%); }
 
-.clear-stage .clear-speech { top:4%; font-size:clamp(8px,2.8dvh,16px); }
-.clear-speech-left { --speech-x:18%; }
-.clear-speech-right { --speech-x:82%; }
-
 #play .actor-speech, #play .inspection-dialogue, #play .support-dialogue,
 #overtime-preview .overtime-chat {
   inset:var(--bubble-top,25%) auto auto var(--bubble-left,2%);
@@ -947,4 +943,27 @@
   background:#a9dcf5; clip-path:polygon(0 0, 100% 0, 50% 100%);
   transform:translateX(-50%) rotate(var(--tail-angle,0deg));
   transform-origin:50% 0;
+}
+
+/* Keep the current line readable when its speaker has already left the scene. */
+.actor-speech.speaking, #play .inspection-dialogue.speaking, #play .support-dialogue.speaking {
+  z-index: 40;
+}
+#priority-voice {
+  position: fixed;
+  top: max(6px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  width: max-content;
+  max-width: min(88vw, 40rem);
+  margin: 0;
+  padding: .35em .7em;
+  border: 1px solid #a9dcf5;
+  border-radius: .5em;
+  background: #112338f5;
+  color: #f4faff;
+  font-size: clamp(11px, 2.8dvh, 18px);
+  font-weight: 750;
+  pointer-events: none;
 }

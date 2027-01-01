@@ -1,5 +1,5 @@
-import { conveyor, crossing, bodyEdges, spacing } from './conveyor.js?v=a0bf6ecabbb9';
-import { rules, minimumTaktOptions, normalizeMinimumTakt, tractors, tools, relief, normalWeights, bonusWeights } from './config.js?v=a0bf6ecabbb9';
+import { conveyor, crossing, bodyEdges, spacing } from './conveyor.js?v=2ba44304a7cf';
+import { rules, minimumTaktOptions, normalizeMinimumTakt, tractors, tools, relief, normalWeights, bonusWeights } from './config.js?v=2ba44304a7cf';
 
 export function weighted(weights, random) {
   let pick = random() * weights.reduce((sum, weight) => sum + weight, 0);

@@ -1,4 +1,4 @@
-import vehicles from './vehicles-data.js?v=a0bf6ecabbb9';
+import vehicles from './vehicles-data.js?v=2ba44304a7cf';
 
 export const { tools, tractors, normalWeights, bonusWeights } = vehicles;
 export const rules = {
@@ -11,6 +11,8 @@ export const rules = {
   positionFactor: [3, 2.8, 2.6, 2.4, 2.2, 2, 1.8, 1.5, 1.2, 1],
   delayFactor: 1.5, bonusPerCommand: 500
 };
+export const overtimePoints = { mascot:300, mecha:500, finalSet:3000, finalBonus:5500 };
+
 export const relief = [
   { name: 'リリーフマン（ルーキー）', art: 'rookie', weight: 30, rarity: 1, line: 'まだまだ新米ですが……！全力でサポートします！' },
   { name: 'リリーフマン（サポート特化）', art: 'support', weight: 24, rarity: 2, line: 'ミスは気にしないで！ここからは僕がサポートします！' },
@@ -41,9 +43,44 @@ export const dialogue = {
   ending: 'おい！ ライフを全部使い切っただろ！ 今日はここまでだ！'
 };
 
-const art = name => './src/assets/art/' + name + '.png?v=a0bf6ecabbb9';
-const audio = name => './src/assets/audio/' + name + '.wav?v=a0bf6ecabbb9';
-const jingle = name => './src/assets/audio/bgm/' + name + '.mp3?v=a0bf6ecabbb9';
+export const voiceCaptions = {
+  'maeda-delay':['前田', dialogue.upstream],
+  'maeda-resume':['前田', dialogue.surprised],
+  'maeda-clear':['前田', '先輩、今日一で一番いい顔してますね'],
+  'maeda-ready':['前田', '先輩、そろそろあの時間です。準備、できてますか？'],
+  'maeda-lamp':['前田', '入口のランプ、つきました！'],
+  'maeda-arrival':['前田', 'えっ、もう来た！'],
+  'goto-incomplete':['後藤', dialogue.incomplete],
+  'goto-over':['後藤', dialogue.ending],
+  'goto-clear':['後藤', 'よし、今日のラインは完璧だ！'],
+  'goto-ready':['後藤', 'とうとう来るか。よし、迎える準備だ'],
+  'goto-lamp':['後藤', 'よし。最後の一台、送り出そう'],
+  'goto-handoff':['後藤', '次はちびっこ便、行こうか！'],
+  ...Object.fromEntries(relief.map(role => [role.art + '-call', [role.name, role.line]])),
+  'support-reassure':['サポート特化', '大丈夫、続けて！'],
+  'inspector-shield':['検査員', inspectorScene.line],
+  'mister-resume-warning':['ミスターM', dialogue.time],
+  'mister-challenge':['ミスターM', '君なら、これも組み立てられるはずだ。'],
+  'mister-clear':['ミスターM', 'やはり、君なら組み立てられると思っていた。'],
+  'veteran-clear':['ベテラン', 'よし、これから飲み会に行くぞ'],
+  'mascot-koron-entry':['ころん', 'いくよっ！'],
+  'mascot-koron-done':['ころん', 'できたっ！'],
+  'mascot-narrow-entry':['ナロー', 'すいすいっ！'],
+  'mascot-narrow-done':['ナロー', 'ピカッ！'],
+  'mascot-mr-entry':['ロボ', 'まかせて！'],
+  'mascot-mr-done':['ロボ', 'ばっちり！'],
+  'mecha-slugger-entry':['スラッガー', 'まっすぐ！'],
+  'mecha-slugger-done':['スラッガー', 'ぴったり！'],
+  'mecha-narrow-entry':['ナロー', 'すいっと！'],
+  'mecha-narrow-done':['ナロー', '決まりっ！'],
+  'mecha-mr-entry':['アグリロボ', '準備よし'],
+  'mecha-mr-done':['アグリロボ', '確認よし']
+};
+
+const art = name => './src/assets/art/' + name + '.png?v=2ba44304a7cf';
+const audio = name => './src/assets/audio/' + name + '.wav?v=2ba44304a7cf';
+const voice = number => './src/assets/audio/voice/' + number + '.mp3?v=2ba44304a7cf';
+const jingle = name => './src/assets/audio/bgm/' + name + '.mp3?v=2ba44304a7cf';
 const characters = { player:'player', upstream:'maeda', downstream:'goto' };
 const tracks = {
   home: 'home_good-morning-factory_loop',
@@ -100,6 +137,7 @@ export const assets = {
   ]),
   castPortraits: Object.fromEntries(Object.entries(characters).map(([role, name]) => [role, art('portraits/' + name + '-cutout')])),
   castMotifs: Object.fromEntries(Object.entries(characters).map(([role, name]) => [role, art('portraits/' + name + '-motif')])),
+  clearArt: { normal:art('scenes/clear-normal'), overtime:art('scenes/clear-overtime') },
   profileBackdrops: Object.fromEntries(['rookie','support','line_adjuster','veteran','inspector','mister_m']
     .map(role => [role, art('portraits/relief/backgrounds/' + role)])),
   gameOver: art('scenes/game-over-goto'),
@@ -113,19 +151,50 @@ export const assets = {
     overtimeStart:audio('bgm/overtime/01-overtime-start'),
     overtimeGroove:audio('bgm/overtime/02-overtime-groove_loop'),
     overtimeMascot:audio('bgm/overtime/03-mascot-parade_loop'),
-    overtimeMecha:audio('bgm/overtime/04-mecha-girls_loop')
+    overtimeMecha:audio('bgm/overtime/04-mecha-girls_loop'),
+    overtimeFinal:jingle('overtime/05-final-assembly'),
+    mascotArrival:jingle('overtime/06-mascot-arrival'),
+    mechaArrival:jingle('overtime/07-mecha-girls-arrival'),
+    finalArrival:jingle('overtime/08-final-assembly-start'),
+    specialComplete:jingle('overtime/09-special-tractor-complete')
   },
   sounds: Object.fromEntries([
     ...cues.map(name => [name, audio('effects/' + name)]),
-    ['mecha-slugger-entry', audio('mecha/slugger-entry')],
-    ['mecha-slugger-done', audio('mecha/slugger-done')],
-    ['mecha-narrow-entry', audio('mecha/narrow-entry')],
-    ['mecha-narrow-done', audio('mecha/narrow-done')],
-    ['mecha-mr-entry', audio('mecha/mr-entry')],
-    ['mecha-mr-done', audio('mecha/mr-done')],
-    ...['maeda-ready','goto-ready','maeda-lamp','goto-lamp'].map(key => [key, audio('overtime/' + key)]),
-    ['mister-challenge', audio('overtime/mister-challenge')],
-    ...mascotNames.flatMap(name => ['entry','done'].map(phase =>
-      ['mascot-' + name + '-' + phase, audio('mascot/' + name + '-' + phase)]))
+    ['maeda-delay', voice('01')],
+    ['maeda-resume', voice('02')],
+    ['maeda-clear', voice('36')],
+    ['maeda-ready', voice('04')],
+    ['maeda-lamp', voice('05')],
+    ['maeda-arrival', voice('06')],
+    ['goto-incomplete', voice('07')],
+    ['goto-over', voice('08')],
+    ['goto-clear', voice('09')],
+    ['goto-ready', voice('10')],
+    ['goto-lamp', voice('11')],
+    ['goto-handoff', voice('12')],
+    ['rookie-call', voice('13')],
+    ['support-call', voice('14')],
+    ['support-reassure', voice('15')],
+    ['veteran-call', voice('16')],
+    ['line_adjuster-call', voice('17')],
+    ['inspector-call', voice('18')],
+    ['inspector-shield', voice('19')],
+    ['mister_m-call', voice('20')],
+    ['mister-resume-warning', voice('21')],
+    ['mister-challenge', voice('22')],
+    ['mister-clear', voice('23')],
+    ['veteran-clear', voice('37')],
+    ['mascot-koron-entry', voice('24')],
+    ['mascot-koron-done', voice('25')],
+    ['mascot-narrow-entry', voice('26')],
+    ['mascot-narrow-done', voice('27')],
+    ['mascot-mr-entry', voice('28')],
+    ['mascot-mr-done', voice('29')],
+    ['mecha-slugger-entry', voice('30')],
+    ['mecha-slugger-done', voice('31')],
+    ['mecha-narrow-entry', voice('32')],
+    ['mecha-narrow-done', voice('33')],
+    ['mecha-mr-entry', voice('34')],
+    ['mecha-mr-done', voice('35')]
   ])
 };

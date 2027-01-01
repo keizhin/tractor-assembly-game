@@ -1,4 +1,4 @@
-import { assets, rules, tools } from './config.js?v=a0bf6ecabbb9';
+import { assets, rules, tools } from './config.js?v=2ba44304a7cf';
 
 const images = new Map();
 function bitmapFor(url) {
@@ -318,7 +318,7 @@ export function toolButton(tool, keyboard = false) {
 
 // Keep dialogue outside the controls and vehicle silhouettes, then aim the tail
 // from the edge of the chosen bubble toward the speaker's head.
-export function placeSpeechBubble(stage, bubble, xPercent, yPercent, obstacles = []) {
+export function placeSpeechBubble(stage, bubble, xPercent, yPercent, obstacles = [], preferredGap = 14) {
   const frame = stage.getBoundingClientRect();
   if (!frame.width || !frame.height) return;
   const bounds = bubble.getBoundingClientRect();
@@ -329,7 +329,7 @@ export function placeSpeechBubble(stage, bubble, xPercent, yPercent, obstacles =
     '.sequence:not([hidden]), .overtime-mecha-hud:not([hidden]), .stations span'
   ), node => node.getBoundingClientRect())];
   const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
-  const rows = [speakerY - bounds.height - 14, frame.height * .25, frame.height * .15, frame.height * .36, inset];
+  const rows = [speakerY - bounds.height - preferredGap, frame.height * .25, frame.height * .15, frame.height * .36, inset];
   const centers = [speakerX, speakerX - bounds.width * .58, speakerX + bounds.width * .58,
     frame.width * .18, frame.width * .82];
   let best;
